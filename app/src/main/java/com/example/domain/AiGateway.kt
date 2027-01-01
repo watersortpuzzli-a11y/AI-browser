@@ -41,18 +41,19 @@ class AiGateway(private val vault: KeystoreVault) {
     suspend fun complete(
         systemPrompt: String,
         userPrompt: String,
-        preferredProvider: AiProvider? = null
+        preferredProvider: AiProvider? = null,
+        imageBase64: String? = null
     ): AiCompletionResult = withContext(Dispatchers.IO) {
         val primary = preferredProvider ?: vault.getActiveProvider()
         val fallback = vault.getFallbackProvider()?.takeIf { it != primary }
 
-        val firstAttempt = invokeProvider(primary, systemPrompt, userPrompt)
+        val firstAttempt = invokeProvider(primary, systemPrompt, userPrompt, imageBase64)
         if (firstAttempt.isSuccess || fallback == null) return@withContext firstAttempt
 
         // Fallback only if secondary provider has a configured key
         if (!vault.getProviderConfig(fallback).hasKey) return@withContext firstAttempt
 
-        val fallbackAttempt = invokeProvider(fallback, systemPrompt, userPrompt)
+        val fallbackAttempt = invokeProvider(fallback, systemPrompt, userPrompt, imageBase64)
         if (fallbackAttempt.isSuccess) {
             fallbackAttempt.copy(usedFallback = true)
         } else {
@@ -76,7 +77,8 @@ class AiGateway(private val vault: KeystoreVault) {
     private fun invokeProvider(
         provider: AiProvider,
         systemPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        imageBase64: String? = null
     ): AiCompletionResult {
         val cfg = vault.getProviderConfig(provider)
         val apiKey = vault.getApiKey(provider)?.trim().orEmpty()
@@ -108,9 +110,9 @@ class AiGateway(private val vault: KeystoreVault) {
         val startMs = System.currentTimeMillis()
         return try {
             val request = when (provider) {
-                AiProvider.GEMINI -> buildGeminiRequest(cleanBase, cfg.model, apiKey, systemPrompt, userPrompt, cfg.maxTokens)
-                AiProvider.OPENAI_COMPATIBLE -> buildOpenAiRequest(cleanBase, cfg.model, apiKey, systemPrompt, userPrompt, cfg.maxTokens)
-                AiProvider.ANTHROPIC -> buildAnthropicRequest(cleanBase, cfg.model, apiKey, systemPrompt, userPrompt, cfg.maxTokens)
+                AiProvider.GEMINI -> buildGeminiRequest(cleanBase, cfg.model, apiKey, systemPrompt, userPrompt, cfg.maxTokens, imageBase64)
+                AiProvider.OPENAI_COMPATIBLE -> buildOpenAiRequest(cleanBase, cfg.model, apiKey, systemPrompt, userPrompt, cfg.maxTokens, imageBase64)
+                AiProvider.ANTHROPIC -> buildAnthropicRequest(cleanBase, cfg.model, apiKey, systemPrompt, userPrompt, cfg.maxTokens, imageBase64)
             }
             client.newCall(request).execute().use { response ->
                 val latency = System.currentTimeMillis() - startMs
@@ -158,12 +160,26 @@ class AiGateway(private val vault: KeystoreVault) {
         apiKey: String,
         systemPrompt: String,
         userPrompt: String,
-        maxTokens: Int
+        maxTokens: Int,
+        imageBase64: String?
     ): Request {
         val url = "$baseUrl/v1beta/models/${model.trim()}:generateContent"
+        val userParts = buildList<Map<String, Any>> {
+            add(mapOf("text" to userPrompt))
+            if (!imageBase64.isNullOrBlank()) {
+                add(
+                    mapOf(
+                        "inline_data" to mapOf(
+                            "mime_type" to "image/jpeg",
+                            "data" to imageBase64
+                        )
+                    )
+                )
+            }
+        }
         val payload = mapOf(
             "system_instruction" to mapOf("parts" to listOf(mapOf("text" to systemPrompt))),
-            "contents" to listOf(mapOf("role" to "user", "parts" to listOf(mapOf("text" to userPrompt)))),
+            "contents" to listOf(mapOf("role" to "user", "parts" to userParts)),
             "generationConfig" to mapOf("maxOutputTokens" to maxTokens, "temperature" to 0.4)
         )
         return Request.Builder()
@@ -179,16 +195,31 @@ class AiGateway(private val vault: KeystoreVault) {
         apiKey: String,
         systemPrompt: String,
         userPrompt: String,
-        maxTokens: Int
+        maxTokens: Int,
+        imageBase64: String?
     ): Request {
         val url = if (baseUrl.endsWith("/chat/completions")) baseUrl else "$baseUrl/chat/completions"
+        val userContent: Any = if (!imageBase64.isNullOrBlank()) {
+            listOf(
+                mapOf("type" to "text", "text" to userPrompt),
+                mapOf(
+                    "type" to "image_url",
+                    "image_url" to mapOf(
+                        "url" to "data:image/jpeg;base64,$imageBase64",
+                        "detail" to "low"
+                    )
+                )
+            )
+        } else {
+            userPrompt
+        }
         val payload = mapOf(
             "model" to model.trim(),
             "max_tokens" to maxTokens,
             "temperature" to 0.4,
             "messages" to listOf(
                 mapOf("role" to "system", "content" to systemPrompt),
-                mapOf("role" to "user", "content" to userPrompt)
+                mapOf("role" to "user", "content" to userContent)
             )
         )
         return Request.Builder()
@@ -204,14 +235,30 @@ class AiGateway(private val vault: KeystoreVault) {
         apiKey: String,
         systemPrompt: String,
         userPrompt: String,
-        maxTokens: Int
+        maxTokens: Int,
+        imageBase64: String?
     ): Request {
         val url = if (baseUrl.endsWith("/v1/messages")) baseUrl else "$baseUrl/v1/messages"
+        val userContent: Any = if (!imageBase64.isNullOrBlank()) {
+            listOf(
+                mapOf(
+                    "type" to "image",
+                    "source" to mapOf(
+                        "type" to "base64",
+                        "media_type" to "image/jpeg",
+                        "data" to imageBase64
+                    )
+                ),
+                mapOf("type" to "text", "text" to userPrompt)
+            )
+        } else {
+            userPrompt
+        }
         val payload = mapOf(
             "model" to model.trim(),
             "max_tokens" to maxTokens,
             "system" to systemPrompt,
-            "messages" to listOf(mapOf("role" to "user", "content" to userPrompt))
+            "messages" to listOf(mapOf("role" to "user", "content" to userContent))
         )
         return Request.Builder()
             .url(url)

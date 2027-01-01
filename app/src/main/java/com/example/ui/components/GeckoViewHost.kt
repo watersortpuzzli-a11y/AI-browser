@@ -211,6 +211,7 @@ internal object GeckoRuntimeHolder {
  */
 class GeckoBrowserController : BrowserEngineController {
     internal var session: GeckoSession? = null
+    internal var attachedView: GeckoView? = null
     internal var currentUrl: String = ""
     internal var currentTitle: String = ""
     internal var canGoBackFlag: Boolean = false
@@ -229,6 +230,7 @@ class GeckoBrowserController : BrowserEngineController {
     override var allowedHosts: Set<String> = setOf("tiktok.com", "www.tiktok.com")
     override var allowAnyPublicHttps: Boolean = true
     override var desktopMode: Boolean = false
+    override var adShieldEnabled: Boolean = true
 
     override fun isAllowed(url: String?): Boolean =
         if (allowAnyPublicHttps) OriginValidator.isPublicHttpsUrl(url)
@@ -380,10 +382,36 @@ class GeckoBrowserController : BrowserEngineController {
         }
     }
 
+    override suspend fun captureScreenshotBase64(): String? {
+        val view = attachedView ?: return null
+        val deferred = CompletableDeferred<String?>()
+        runOnMain {
+            runCatching {
+                view.capturePixels().accept(
+                    { bmp ->
+                        val encoded = if (bmp != null) bitmapToScaledJpegBase64(bmp) else null
+                        deferred.complete(encoded)
+                    },
+                    { deferred.complete(null) }
+                )
+            }.onFailure { deferred.complete(null) }
+        }
+        return withTimeoutOrNull(2500L) { deferred.await() }
+    }
+
     override suspend fun clickElement(index: Int): String {
         val result = sendCommand("click", extras = { put("index", index) })
         return result?.toString()?.takeIf { it.isNotBlank() }
             ?: "GeckoView DOM bridge unavailable for CLICK [$index]."
+    }
+
+    override suspend fun clickAt(xPct: Int, yPct: Int): String {
+        val result = sendCommand("clickAt", extras = {
+            put("xPct", xPct.coerceIn(0, 1000))
+            put("yPct", yPct.coerceIn(0, 1000))
+        })
+        return result?.toString()?.takeIf { it.isNotBlank() }
+            ?: "GeckoView DOM bridge unavailable for CLICK_AT ($xPct, $yPct)."
     }
 
     override suspend fun typeIntoElement(index: Int, text: String, submit: Boolean): String {
@@ -391,14 +419,31 @@ class GeckoBrowserController : BrowserEngineController {
             put("index", index)
             put("text", text)
             put("submit", submit)
-        })
+        }, timeoutMs = 4500L)
         return result?.toString()?.takeIf { it.isNotBlank() }
             ?: "GeckoView DOM bridge unavailable for TYPE [$index]."
+    }
+
+    override suspend fun pressKey(keyName: String): String {
+        val result = sendCommand("pressKey", extras = { put("key", keyName) })
+        return result?.toString()?.takeIf { it.isNotBlank() } ?: "Pressed $keyName."
     }
 
     override suspend fun scrollPage(direction: String): String {
         val result = sendCommand("scroll", extras = { put("direction", direction) })
         return result?.toString()?.takeIf { it.isNotBlank() } ?: "Scrolled $direction."
+    }
+
+    override suspend fun findInPage(query: String): String {
+        val result = sendCommand("findInPage", extras = { put("query", query) })
+        return result?.toString()?.takeIf { it.isNotBlank() } ?: "Search unavailable on current page."
+    }
+
+    override suspend fun setPageVisualMode(readerMode: Boolean, forceDark: Boolean) {
+        sendCommand("visualMode", extras = {
+            put("readerMode", readerMode)
+            put("forceDark", forceDark)
+        })
     }
 
     override suspend fun extractLinksSummary(): String {
@@ -491,10 +536,12 @@ fun GeckoViewHost(
     allowedHosts: Set<String>,
     allowAnyPublicHttps: Boolean,
     desktopMode: Boolean,
+    adShieldEnabled: Boolean = true,
     onPageChanged: (url: String, title: String?) -> Unit,
     onProgressChanged: (Int) -> Unit,
     onHttpError: (statusCode: Int, url: String) -> Unit,
     onBlockedNavigation: (url: String) -> Unit,
+    onTrackerBlocked: (url: String) -> Unit = {},
     onDownloadRequested: (PendingDownloadRequest) -> Unit,
     onSwitchToWebView: () -> Unit,
     savedLoginVault: SavedLoginVault? = null,
@@ -504,6 +551,7 @@ fun GeckoViewHost(
     controller.allowedHosts = allowedHosts
     controller.allowAnyPublicHttps = allowAnyPublicHttps
     controller.desktopMode = desktopMode
+    controller.adShieldEnabled = adShieldEnabled
     controller.onGoogleAccountDetected = onGoogleAccountDetected
 
     var engineError by remember { mutableStateOf<String?>(null) }
@@ -565,6 +613,12 @@ fun GeckoViewHost(
         isSubframe: Boolean,
         notifyBlocked: Boolean
     ): GeckoResult<AllowOrDeny> {
+        if (controller.adShieldEnabled &&
+            OriginValidator.isKnownTrackerOrAdHost(uri, controller.allowedHosts)
+        ) {
+            onTrackerBlocked(uri)
+            return GeckoResult.fromValue(AllowOrDeny.DENY)
+        }
         if (OriginValidator.isInternalFrameUriAllowed(uri) { controller.isAllowed(it) }) {
             return GeckoResult.fromValue(AllowOrDeny.ALLOW)
         }
@@ -671,6 +725,12 @@ fun GeckoViewHost(
                             session: GeckoSession,
                             uri: String
                         ): GeckoResult<GeckoSession> {
+                            if (controller.adShieldEnabled &&
+                                OriginValidator.isKnownTrackerOrAdHost(uri, controller.allowedHosts)
+                            ) {
+                                onTrackerBlocked(uri)
+                                return GeckoResult.fromValue(null)
+                            }
                             val uriAllowed = uri.isBlank() ||
                                 OriginValidator.isInternalFrameUriAllowed(uri) { controller.isAllowed(it) } ||
                                 controller.isAllowed(uri)
@@ -895,6 +955,7 @@ fun GeckoViewHost(
                     }
 
                     controller.session = session
+                    controller.attachedView = geckoView
                     heldView = geckoView
                     heldSession = session
 
@@ -908,9 +969,13 @@ fun GeckoViewHost(
                     android.view.View(ctx)
                 }
             },
-            update = {
+            update = { view ->
                 controller.allowedHosts = allowedHosts
                 controller.allowAnyPublicHttps = allowAnyPublicHttps
+                controller.adShieldEnabled = adShieldEnabled
+                if (view is GeckoView) {
+                    controller.attachedView = view
+                }
                 if (controller.desktopMode != desktopMode) {
                     controller.applyDesktopMode(desktopMode)
                 }
@@ -1050,6 +1115,7 @@ fun GeckoViewHost(
             activePrompt = null
             closePopup()
             controller.detachPort()
+            controller.attachedView = null
             controller.session = null
             runCatching { heldView?.releaseSession() }
             runCatching { heldSession?.close() }

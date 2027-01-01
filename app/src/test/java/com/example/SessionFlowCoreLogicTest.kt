@@ -320,4 +320,44 @@ class SessionFlowCoreLogicTest {
             )
         )
     }
+
+    @Test
+    fun `ad shield blocks known tracker domains while preserving OAuth and allowlisted hosts`() {
+        val allowed = setOf("tiktok.com", "www.tiktok.com")
+        assertTrue(OriginValidator.isKnownTrackerOrAdHost("https://securepubads.g.doubleclick.net/tag/js/gpt.js", allowed))
+        assertTrue(OriginValidator.isKnownTrackerOrAdHost("https://cdn.popads.net/pop.js", allowed))
+        assertTrue(OriginValidator.isKnownTrackerOrAdHost("https://api.taboola.com/libtrc/feed.json", allowed))
+
+        // Must never block Google Sign-In, CAPTCHA, or target platform hosts
+        assertFalse(OriginValidator.isKnownTrackerOrAdHost("https://accounts.google.com/o/oauth2/v2/auth", allowed))
+        assertFalse(OriginValidator.isKnownTrackerOrAdHost("https://www.tiktok.com/@creator", allowed))
+        assertFalse(OriginValidator.isKnownTrackerOrAdHost("https://www.google.com/search?q=ai", allowed))
+    }
+
+    @Test
+    fun `browser agent parser supports CLICK_AT coordinates PRESS_KEY and VisionMode`() {
+        val tapDecision = com.example.domain.BrowserAgentParser.parseDecision(
+            """{"thought":"Tap Compose button","action":"CLICK_AT","xPct":1450,"yPct":-20}"""
+        )
+        assertEquals(com.example.domain.AgentActionType.CLICK_AT, tapDecision?.action)
+        assertEquals(1000, tapDecision?.xPct)
+        assertEquals(0, tapDecision?.yPct)
+
+        val keyDecision = com.example.domain.BrowserAgentParser.parseDecision(
+            """{"thought":"Submit query","action":"PRESS_KEY","key":"Enter"}"""
+        )
+        assertEquals(com.example.domain.AgentActionType.PRESS_KEY, keyDecision?.action)
+        assertEquals("Enter", keyDecision?.key)
+
+        val snap = com.example.domain.BrowserAgentParser.parseSnapshot(
+            """{"url":"https://example.org/","title":"Example","visibleText":"Hi","elements":[{"index":1,"tag":"button","type":"","label":"Go","xPct":480,"yPct":620}]}"""
+        )
+        assertEquals(480, snap.elements.first().xPct)
+        assertEquals(620, snap.elements.first().yPct)
+        assertTrue(snap.toPromptSummary().contains("@(480,620)"))
+
+        assertEquals(com.example.domain.VisionMode.AUTO_QUOTA_SAVER, com.example.domain.VisionMode.fromId(null))
+        assertEquals(com.example.domain.VisionMode.ALWAYS_ON, com.example.domain.VisionMode.fromId("always"))
+        assertEquals(com.example.domain.VisionMode.DOM_ONLY, com.example.domain.VisionMode.fromId("dom_only"))
+    }
 }

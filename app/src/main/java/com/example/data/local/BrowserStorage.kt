@@ -67,6 +67,27 @@ class BrowserStorage(
         prefs.edit().putString(KEY_BROWSER_ENGINE, engineId).apply()
     }
 
+    fun isAdShieldEnabled(): Boolean =
+        prefs.getBoolean(KEY_AD_SHIELD, true)
+
+    fun setAdShieldEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AD_SHIELD, enabled).apply()
+    }
+
+    fun getVisionModeId(): String =
+        prefs.getString(KEY_VISION_MODE, "auto") ?: "auto"
+
+    fun setVisionModeId(modeId: String) {
+        prefs.edit().putString(KEY_VISION_MODE, modeId).apply()
+    }
+
+    fun isBottomOmniboxEnabled(): Boolean =
+        prefs.getBoolean(KEY_BOTTOM_OMNIBOX, false)
+
+    fun setBottomOmniboxEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BOTTOM_OMNIBOX, enabled).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "sessionflow_browser_meta"
         private const val KEY_BOOKMARKS = "bookmarks_json"
@@ -74,6 +95,9 @@ class BrowserStorage(
         private const val KEY_OPEN_WEB_MODE = "open_web_experiment"
         private const val KEY_DESKTOP_MODE = "desktop_mode"
         private const val KEY_BROWSER_ENGINE = "browser_engine"
+        private const val KEY_AD_SHIELD = "ad_shield_enabled"
+        private const val KEY_VISION_MODE = "vision_mode_id"
+        private const val KEY_BOTTOM_OMNIBOX = "bottom_omnibox"
         const val DEFAULT_ENGINE_ID = "geckoview"
 
         val defaultBookmarks: List<BookmarkEntry> = listOf(

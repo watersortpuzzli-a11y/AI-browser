@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import androidx.activity.compose.BackHandler
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,20 +40,27 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
+import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -99,6 +108,8 @@ import com.example.ui.components.BrowserEngineType
 import com.example.ui.components.CautionBanner
 import com.example.ui.components.DualEngineBrowserController
 import com.example.ui.components.GeckoViewHost
+import com.example.ui.components.LiveAgentPointerOverlay
+import com.example.ui.components.LiveAgentStatusCapsule
 import com.example.ui.components.SafeWebViewHost
 import com.example.ui.components.TabsAndLibrarySheet
 import com.example.ui.theme.LocalSemanticColors
@@ -106,6 +117,7 @@ import com.example.ui.theme.MonoBodyStyle
 import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.viewmodel.BrowserAgentUiState
 import com.example.ui.viewmodel.BrowserAgentViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun SessionHubScreen(
@@ -144,10 +156,16 @@ fun SessionHubScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val activeTab = agentState.activeTab
     val showBrowser = !activeTab.isHome
 
     var searchInput by remember { mutableStateOf("") }
+    var isEditingBrowserUrl by remember(activeTab.id) { mutableStateOf(false) }
+    var browserUrlDraft by remember(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
+    var showFindBar by remember(activeTab.id) { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var findResultText by remember { mutableStateOf("") }
     var progress by remember { mutableIntStateOf(0) }
     var showAddOriginDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -164,6 +182,7 @@ fun SessionHubScreen(
     }
     browserController.activeEngine = agentState.browserEngine
     browserController.allowAnyPublicHttps = agentState.openWebExperimentEnabled
+    browserController.adShieldEnabled = agentState.adShieldEnabled
 
     val isBookmarked = agentState.bookmarks.any { it.url == sessionState.currentUrl }
 
@@ -171,9 +190,17 @@ fun SessionHubScreen(
         progress = 0
     }
 
+    LaunchedEffect(showBrowser, activeTab.id, activeTab.url, agentState.readerModeEnabled, agentState.forceDarkEnabled) {
+        if (showBrowser && browserController.isAttached && (agentState.readerModeEnabled || agentState.forceDarkEnabled)) {
+            browserController.setPageVisualMode(agentState.readerModeEnabled, agentState.forceDarkEnabled)
+        }
+    }
+
     BackHandler(enabled = showBrowser) {
-        if (!browserController.goBack()) {
-            agentViewModel.setActiveTabBrowserState(isHome = true)
+        when {
+            isEditingBrowserUrl -> isEditingBrowserUrl = false
+            showFindBar -> showFindBar = false
+            !browserController.goBack() -> agentViewModel.setActiveTabBrowserState(isHome = true)
         }
     }
 
@@ -186,6 +213,23 @@ fun SessionHubScreen(
     fun submitOmnibox(rawQuery: String) {
         val trimmed = rawQuery.trim()
         if (trimmed.isEmpty()) return
+
+        if (trimmed.startsWith("@ai ", ignoreCase = true) || trimmed.startsWith("ai:", ignoreCase = true)) {
+            val aiGoal = trimmed.drop(3).trim()
+            if (aiGoal.isNotEmpty()) {
+                agentViewModel.runAgentGoal(
+                    browserController = browserController,
+                    ensureBrowserVisible = { targetUrl ->
+                        agentViewModel.setActiveTabBrowserState(isHome = false, url = targetUrl)
+                    },
+                    overrideGoal = aiGoal
+                )
+                searchInput = ""
+                isEditingBrowserUrl = false
+                return
+            }
+        }
+
         val looksLikeUrl = trimmed.startsWith("https://", ignoreCase = true) ||
             trimmed.startsWith("http://", ignoreCase = true) ||
             (trimmed.contains('.') && !trimmed.contains(' '))
@@ -205,6 +249,7 @@ fun SessionHubScreen(
             openUrlInActiveTab(searchUrl, trimmed)
         }
         searchInput = ""
+        isEditingBrowserUrl = false
     }
 
     val sem = LocalSemanticColors.current
@@ -455,7 +500,7 @@ fun SessionHubScreen(
                             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                 if (searchInput.isEmpty()) {
                                     Text(
-                                        text = "Search or enter HTTPS URL",
+                                        text = "Search, URL, or @ai <task>",
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -623,165 +668,373 @@ fun SessionHubScreen(
                 }
             }
         } else {
-            // === Full Embedded Browser Mode ===
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            // === Full Embedded Browser Mode (Supports Top or Bottom Smart Omnibox) ===
+            val renderToolbar: @Composable () -> Unit = {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    IconButton(
-                        onClick = { agentViewModel.setActiveTabBrowserState(isHome = true) },
-                        modifier = Modifier.testTag("browser_home_button")
-                    ) {
-                        Icon(Icons.Outlined.Home, contentDescription = "Back to SessionFlow Home", modifier = Modifier.size(20.dp))
-                    }
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(100.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Lock, contentDescription = "HTTPS locked", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = activeTab.url,
-                                style = MonoBodyStyle,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    // AI Agent sparkle button directly inside browser!
-                    IconButton(
-                        onClick = { showAgentPanel = true },
-                        modifier = Modifier.testTag("browser_agent_button")
-                    ) {
-                        Icon(
-                            Icons.Outlined.AutoAwesome,
-                            contentDescription = "Open AI Browser Agent",
-                            tint = if (agentState.isRunning) sem.healthy else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    // Live Multi-Tab Counter [N]
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable { showTabsSheet = true }
-                            .testTag("browser_tabs_button"),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            modifier = Modifier.size(22.dp),
-                            shape = RoundedCornerShape(5.dp),
-                            color = Color.Transparent,
-                            border = BorderStroke(1.6.dp, MaterialTheme.colorScheme.onSurface)
+                        IconButton(
+                            onClick = {
+                                isEditingBrowserUrl = false
+                                agentViewModel.setActiveTabBrowserState(isHome = true)
+                            },
+                            modifier = Modifier.testTag("browser_home_button")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = agentState.tabs.size.coerceAtMost(99).toString(),
-                                    style = MonoMetricStyle.copy(fontSize = 10.sp),
-                                    color = MaterialTheme.colorScheme.onSurface
+                            Icon(Icons.Outlined.Home, contentDescription = "Back to SessionFlow Home", modifier = Modifier.size(20.dp))
+                        }
+
+                        if (isEditingBrowserUrl) {
+                            Surface(
+                                modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                shape = RoundedCornerShape(100.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    BasicTextField(
+                                        value = browserUrlDraft,
+                                        onValueChange = { browserUrlDraft = it },
+                                        singleLine = true,
+                                        textStyle = MonoBodyStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                        keyboardActions = KeyboardActions(onGo = { submitOmnibox(browserUrlDraft) }),
+                                        modifier = Modifier.weight(1f).testTag("browser_omnibox_input")
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { submitOmnibox(browserUrlDraft) },
+                                modifier = Modifier.testTag("browser_omnibox_go")
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "Go", tint = MaterialTheme.colorScheme.primary)
+                            }
+                            IconButton(onClick = { isEditingBrowserUrl = false }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Cancel URL edit")
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable {
+                                        browserUrlDraft = activeTab.url
+                                        isEditingBrowserUrl = true
+                                    }
+                                    .testTag("browser_url_pill"),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (activeTab.isPrivate) Icons.Outlined.Shield else Icons.Outlined.Lock,
+                                            contentDescription = if (activeTab.isPrivate) "Private tab" else "HTTPS locked",
+                                            tint = if (activeTab.isPrivate) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = activeTab.url,
+                                            style = MonoBodyStyle,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (agentState.adShieldEnabled && agentState.blockedTrackersCount > 0) {
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "${agentState.blockedTrackersCount}⚡",
+                                                style = MonoMetricStyle.copy(fontSize = 10.sp),
+                                                color = sem.healthy
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            IconButton(
+                                onClick = { showAgentPanel = true },
+                                modifier = Modifier.testTag("browser_agent_button")
+                            ) {
+                                Icon(
+                                    Icons.Outlined.AutoAwesome,
+                                    contentDescription = "Open AI Browser Agent",
+                                    tint = if (agentState.isRunning) sem.healthy else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
                                 )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { showTabsSheet = true }
+                                    .testTag("browser_tabs_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(22.dp),
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = Color.Transparent,
+                                    border = BorderStroke(1.6.dp, MaterialTheme.colorScheme.onSurface)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = agentState.tabs.size.coerceAtMost(99).toString(),
+                                            style = MonoMetricStyle.copy(fontSize = 10.sp),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { showOverflowMenu = true },
+                                    modifier = Modifier.testTag("browser_overflow_button")
+                                ) {
+                                    Icon(Icons.Outlined.MoreVert, contentDescription = "Browser actions", modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Reload") },
+                                        leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
+                                        onClick = { showOverflowMenu = false; browserController.reload() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Back") },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            if (!browserController.goBack()) agentViewModel.setActiveTabBrowserState(isHome = true)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Find in Page") },
+                                        leadingIcon = { Icon(Icons.Outlined.FindInPage, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showFindBar = !showFindBar
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (agentState.readerModeEnabled) "Exit Reader Mode" else "Reader Mode") },
+                                        leadingIcon = { Icon(Icons.Outlined.MenuBook, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            val nextReader = !agentState.readerModeEnabled
+                                            agentViewModel.setVisualModes(nextReader, agentState.forceDarkEnabled)
+                                            coroutineScope.launch {
+                                                browserController.setPageVisualMode(nextReader, agentState.forceDarkEnabled)
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (agentState.forceDarkEnabled) "Disable Force Dark" else "Force Dark Page") },
+                                        leadingIcon = { Icon(Icons.Outlined.DarkMode, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            val nextDark = !agentState.forceDarkEnabled
+                                            agentViewModel.setVisualModes(agentState.readerModeEnabled, nextDark)
+                                            coroutineScope.launch {
+                                                browserController.setPageVisualMode(agentState.readerModeEnabled, nextDark)
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (agentState.bottomOmniboxEnabled) "Move Address Bar Top" else "Move Address Bar Bottom") },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (agentState.bottomOmniboxEnabled) Icons.Outlined.VerticalAlignTop else Icons.Outlined.VerticalAlignBottom,
+                                                null
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            agentViewModel.setBottomOmniboxEnabled(!agentState.bottomOmniboxEnabled)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (agentState.adShieldEnabled) {
+                                                    "Ad Shield ON (${agentState.blockedTrackersCount})"
+                                                } else {
+                                                    "Ad Shield OFF"
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = { Icon(Icons.Outlined.Shield, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            agentViewModel.setAdShieldEnabled(!agentState.adShieldEnabled)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isBookmarked) "Remove Bookmark" else "Bookmark Page") },
+                                        leadingIcon = { Icon(if (isBookmarked) Icons.Outlined.Star else Icons.Outlined.BookmarkBorder, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            agentViewModel.toggleBookmark(activeTab.url, activeTab.title)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Share Page") },
+                                        leadingIcon = { Icon(Icons.Outlined.Share, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_SUBJECT, activeTab.title)
+                                                putExtra(Intent.EXTRA_TEXT, activeTab.url)
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(shareIntent, "Share page"))
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (agentState.desktopModeEnabled) "Mobile Site" else "Desktop Site") },
+                                        leadingIcon = { Icon(Icons.Outlined.Computer, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            val next = !agentState.desktopModeEnabled
+                                            agentViewModel.setDesktopMode(next)
+                                            browserController.applyDesktopMode(next)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            val nextEngine = if (agentState.browserEngine == BrowserEngineType.GECKOVIEW) {
+                                                BrowserEngineType.SYSTEM_WEBVIEW
+                                            } else {
+                                                BrowserEngineType.GECKOVIEW
+                                            }
+                                            Text("Switch to ${nextEngine.shortName}")
+                                        },
+                                        leadingIcon = { Icon(Icons.Outlined.Shield, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            val nextEngine = if (agentState.browserEngine == BrowserEngineType.GECKOVIEW) {
+                                                BrowserEngineType.SYSTEM_WEBVIEW
+                                            } else {
+                                                BrowserEngineType.GECKOVIEW
+                                            }
+                                            browserController.activeEngine = nextEngine
+                                            agentViewModel.setBrowserEngine(nextEngine)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Import Visible Handles") },
+                                        leadingIcon = { Icon(Icons.Outlined.PersonSearch, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            browserController.extractVisibleHandles(onExtractHandles)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Verify Session") },
+                                        leadingIcon = { Icon(Icons.Outlined.VerifiedUser, null) },
+                                        onClick = { showOverflowMenu = false; showVerifyDialog = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Pause Automation") },
+                                        leadingIcon = { Icon(Icons.Outlined.Pause, null) },
+                                        onClick = { showOverflowMenu = false; onPauseAutomation() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Clear Session & Cache") },
+                                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = { showOverflowMenu = false; showClearConfirm = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Settings (BYOK AI)") },
+                                        leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                                        onClick = { showOverflowMenu = false; onOpenSettings() }
+                                    )
+                                }
                             }
                         }
                     }
-                    Box {
-                        IconButton(onClick = { showOverflowMenu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "Browser actions", modifier = Modifier.size(18.dp))
+                }
+            }
+
+            if (!agentState.bottomOmniboxEnabled) {
+                renderToolbar()
+            }
+
+            AnimatedVisibility(visible = showFindBar) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        BasicTextField(
+                            value = findQuery,
+                            onValueChange = { findQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                coroutineScope.launch { findResultText = browserController.findInPage(findQuery) }
+                            }),
+                            decorationBox = { inner ->
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (findQuery.isEmpty()) {
+                                        Text(
+                                            "Find text in page...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier.weight(1f).testTag("find_in_page_input")
+                        )
+                        if (findResultText.isNotBlank()) {
+                            Text(
+                                text = findResultText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
                         }
-                        DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Reload") },
-                                leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
-                                onClick = { showOverflowMenu = false; browserController.reload() }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Back") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ArrowBack, null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    if (!browserController.goBack()) agentViewModel.setActiveTabBrowserState(isHome = true)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (isBookmarked) "Remove Bookmark" else "Bookmark Page") },
-                                leadingIcon = { Icon(if (isBookmarked) Icons.Outlined.Star else Icons.Outlined.BookmarkBorder, null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    agentViewModel.toggleBookmark(activeTab.url, activeTab.title)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (agentState.desktopModeEnabled) "Mobile Site" else "Desktop Site") },
-                                leadingIcon = { Icon(Icons.Outlined.Computer, null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    val next = !agentState.desktopModeEnabled
-                                    agentViewModel.setDesktopMode(next)
-                                    browserController.applyDesktopMode(next)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    val nextEngine = if (agentState.browserEngine == BrowserEngineType.GECKOVIEW) {
-                                        BrowserEngineType.SYSTEM_WEBVIEW
-                                    } else {
-                                        BrowserEngineType.GECKOVIEW
-                                    }
-                                    Text("Switch to ${nextEngine.shortName}")
-                                },
-                                leadingIcon = { Icon(Icons.Outlined.Shield, null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    val nextEngine = if (agentState.browserEngine == BrowserEngineType.GECKOVIEW) {
-                                        BrowserEngineType.SYSTEM_WEBVIEW
-                                    } else {
-                                        BrowserEngineType.GECKOVIEW
-                                    }
-                                    browserController.activeEngine = nextEngine
-                                    agentViewModel.setBrowserEngine(nextEngine)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Import Visible Handles") },
-                                leadingIcon = { Icon(Icons.Outlined.PersonSearch, null) },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    browserController.extractVisibleHandles(onExtractHandles)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Verify Session") },
-                                leadingIcon = { Icon(Icons.Outlined.VerifiedUser, null) },
-                                onClick = { showOverflowMenu = false; showVerifyDialog = true }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Pause Automation") },
-                                leadingIcon = { Icon(Icons.Outlined.Pause, null) },
-                                onClick = { showOverflowMenu = false; onPauseAutomation() }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Clear Session & Cache") },
-                                leadingIcon = { Icon(Icons.Outlined.DeleteSweep, null, tint = MaterialTheme.colorScheme.error) },
-                                onClick = { showOverflowMenu = false; showClearConfirm = true }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Settings (BYOK AI)") },
-                                leadingIcon = { Icon(Icons.Outlined.Settings, null) },
-                                onClick = { showOverflowMenu = false; onOpenSettings() }
-                            )
+                        IconButton(onClick = {
+                            coroutineScope.launch { findResultText = browserController.findInPage(findQuery) }
+                        }) {
+                            Icon(Icons.Outlined.FindInPage, contentDescription = "Find next match")
+                        }
+                        IconButton(onClick = {
+                            showFindBar = false
+                            findResultText = ""
+                        }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Close find bar")
                         }
                     }
                 }
@@ -828,10 +1081,12 @@ fun SessionHubScreen(
                             allowedHosts = allowedHosts,
                             allowAnyPublicHttps = agentState.openWebExperimentEnabled,
                             desktopMode = agentState.desktopModeEnabled,
+                            adShieldEnabled = agentState.adShieldEnabled,
                             onPageChanged = onPageChanged,
                             onProgressChanged = { progress = it },
                             onHttpError = onHttpError,
                             onBlockedNavigation = onBlockedNavigation,
+                            onTrackerBlocked = { agentViewModel.incrementTrackerBlocked() },
                             onDownloadRequested = { req -> agentViewModel.requestDownload(req) },
                             onSwitchToWebView = {
                                 browserController.activeEngine = BrowserEngineType.SYSTEM_WEBVIEW
@@ -848,10 +1103,12 @@ fun SessionHubScreen(
                             allowedHosts = allowedHosts,
                             allowAnyPublicHttps = agentState.openWebExperimentEnabled,
                             desktopMode = agentState.desktopModeEnabled,
+                            adShieldEnabled = agentState.adShieldEnabled,
                             onPageChanged = onPageChanged,
                             onProgressChanged = { progress = it },
                             onHttpError = onHttpError,
                             onBlockedNavigation = onBlockedNavigation,
+                            onTrackerBlocked = { agentViewModel.incrementTrackerBlocked() },
                             onDownloadRequested = { req -> agentViewModel.requestDownload(req) },
                             onSwitchToGeckoView = {
                                 browserController.activeEngine = BrowserEngineType.GECKOVIEW
@@ -862,6 +1119,24 @@ fun SessionHubScreen(
                         )
                     }
                 }
+
+                LiveAgentPointerOverlay(pointer = agentState.livePointer)
+
+                LiveAgentStatusCapsule(
+                    state = agentState,
+                    onPause = { agentViewModel.pauseAgent() },
+                    onResume = agentViewModel::resumeAgent,
+                    onStop = agentViewModel::stopAgent,
+                    onApproveStep = agentViewModel::approvePendingDecision,
+                    onSkipStep = agentViewModel::skipPendingDecision,
+                    onOpenAgentSheet = { showAgentPanel = true },
+                    onDismissResult = agentViewModel::dismissFinalSummaryCard,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+
+            if (agentState.bottomOmniboxEnabled) {
+                renderToolbar()
             }
         }
     }
@@ -883,9 +1158,13 @@ fun SessionHubScreen(
                     overrideGoal = override
                 )
             },
+            onPause = { agentViewModel.pauseAgent() },
+            onResume = agentViewModel::resumeAgent,
             onStop = agentViewModel::stopAgent,
             onSetConfirmEach = agentViewModel::setConfirmEachAction,
             onSetOpenWeb = agentViewModel::setOpenWebExperiment,
+            onSetAdShield = agentViewModel::setAdShieldEnabled,
+            onSetVisionMode = agentViewModel::setVisionMode,
             onSetMaxSteps = agentViewModel::setMaxSteps,
             onSetBrowserEngine = { engine ->
                 browserController.activeEngine = engine
@@ -905,14 +1184,17 @@ fun SessionHubScreen(
         TabsAndLibrarySheet(
             tabs = agentState.tabs,
             activeTabId = agentState.activeTabId,
+            recentlyClosedTab = agentState.recentlyClosedTab,
             bookmarks = agentState.bookmarks,
             history = agentState.history,
             onDismiss = { showTabsSheet = false },
-            onNewTab = { agentViewModel.openNewTab() },
+            onNewTab = { isPriv -> agentViewModel.openNewTab(isPrivate = isPriv) },
             onSelectTab = { id ->
                 agentViewModel.switchTab(id)
             },
+            onTogglePinTab = agentViewModel::togglePinTab,
             onCloseTab = agentViewModel::closeTab,
+            onRestoreLastClosedTab = agentViewModel::restoreLastClosedTab,
             onOpenUrl = { url, title -> openUrlInActiveTab(url, title) },
             onClearHistory = agentViewModel::clearHistory
         )

@@ -41,6 +41,7 @@ interface BrowserEngineController {
     var allowedHosts: Set<String>
     var allowAnyPublicHttps: Boolean
     var desktopMode: Boolean
+    var adShieldEnabled: Boolean
 
     fun isAllowed(url: String?): Boolean
     fun loadAllowedUrl(url: String)
@@ -50,9 +51,14 @@ interface BrowserEngineController {
     fun clearSessionAndCache()
 
     suspend fun capturePageSnapshot(): PageSnapshot
+    suspend fun captureScreenshotBase64(): String?
     suspend fun clickElement(index: Int): String
+    suspend fun clickAt(xPct: Int, yPct: Int): String
     suspend fun typeIntoElement(index: Int, text: String, submit: Boolean): String
+    suspend fun pressKey(keyName: String): String
     suspend fun scrollPage(direction: String): String
+    suspend fun findInPage(query: String): String
+    suspend fun setPageVisualMode(readerMode: Boolean, forceDark: Boolean)
     suspend fun extractLinksSummary(): String
     fun extractVisibleHandles(onResult: (String) -> Unit)
 }
@@ -103,6 +109,13 @@ class DualEngineBrowserController(
             geckoController.desktopMode = value
         }
 
+    override var adShieldEnabled: Boolean
+        get() = current.adShieldEnabled
+        set(value) {
+            webViewController.adShieldEnabled = value
+            geckoController.adShieldEnabled = value
+        }
+
     override fun isAllowed(url: String?): Boolean = current.isAllowed(url)
 
     override fun loadAllowedUrl(url: String) {
@@ -129,12 +142,24 @@ class DualEngineBrowserController(
 
     override suspend fun capturePageSnapshot(): PageSnapshot = current.capturePageSnapshot()
 
+    override suspend fun captureScreenshotBase64(): String? = current.captureScreenshotBase64()
+
     override suspend fun clickElement(index: Int): String = current.clickElement(index)
+
+    override suspend fun clickAt(xPct: Int, yPct: Int): String = current.clickAt(xPct, yPct)
 
     override suspend fun typeIntoElement(index: Int, text: String, submit: Boolean): String =
         current.typeIntoElement(index, text, submit)
 
+    override suspend fun pressKey(keyName: String): String = current.pressKey(keyName)
+
     override suspend fun scrollPage(direction: String): String = current.scrollPage(direction)
+
+    override suspend fun findInPage(query: String): String = current.findInPage(query)
+
+    override suspend fun setPageVisualMode(readerMode: Boolean, forceDark: Boolean) {
+        current.setPageVisualMode(readerMode, forceDark)
+    }
 
     override suspend fun extractLinksSummary(): String = current.extractLinksSummary()
 
@@ -142,3 +167,27 @@ class DualEngineBrowserController(
         current.extractVisibleHandles(onResult)
     }
 }
+
+internal fun bitmapToScaledJpegBase64(
+    source: android.graphics.Bitmap,
+    maxDimension: Int = 720,
+    jpegQuality: Int = 62
+): String? = runCatching {
+    val w = source.width.coerceAtLeast(1)
+    val h = source.height.coerceAtLeast(1)
+    val scale = maxDimension.toFloat() / maxOf(w, h).toFloat()
+    val scaled = if (scale < 1f) {
+        android.graphics.Bitmap.createScaledBitmap(
+            source,
+            (w * scale).toInt().coerceAtLeast(1),
+            (h * scale).toInt().coerceAtLeast(1),
+            true
+        )
+    } else {
+        source
+    }
+    val out = java.io.ByteArrayOutputStream()
+    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, jpegQuality, out)
+    if (scaled !== source) scaled.recycle()
+    android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+}.getOrNull()

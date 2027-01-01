@@ -8,7 +8,9 @@ enum class AgentActionType {
     NAVIGATE,
     SEARCH,
     CLICK,
+    CLICK_AT,
     TYPE,
+    PRESS_KEY,
     SCROLL,
     EXTRACT_LINKS,
     BACK,
@@ -17,13 +19,38 @@ enum class AgentActionType {
     DONE
 }
 
+enum class VisionMode(val id: String, val label: String, val description: String) {
+    AUTO_QUOTA_SAVER(
+        id = "auto",
+        label = "Auto Vision",
+        description = "Quota-Saver: attaches screenshot on sparse/dynamic pages or after retries"
+    ),
+    ALWAYS_ON(
+        id = "always",
+        label = "Always Vision",
+        description = "Sends compressed screenshot on every step for complex web apps"
+    ),
+    DOM_ONLY(
+        id = "dom_only",
+        label = "DOM Only",
+        description = "Lowest API token usage — reads text & element coordinates only"
+    );
+
+    companion object {
+        fun fromId(raw: String?): VisionMode =
+            entries.firstOrNull { it.id == raw } ?: AUTO_QUOTA_SAVER
+    }
+}
+
 data class PageElement(
     val index: Int,
     val tag: String,
     val type: String,
     val label: String,
     val href: String = "",
-    val isPassword: Boolean = false
+    val isPassword: Boolean = false,
+    val xPct: Int = -1,
+    val yPct: Int = -1
 )
 
 data class PageSnapshot(
@@ -37,14 +64,15 @@ data class PageSnapshot(
         appendLine("Title: $title")
         if (visibleText.isNotBlank()) {
             appendLine("Visible text (truncated):")
-            appendLine(visibleText.take(3000))
+            appendLine(visibleText.take(2800))
         }
         if (elements.isNotEmpty()) {
-            appendLine("Interactive elements:")
+            appendLine("Interactive elements (coords 0..1000):")
             elements.take(40).forEach { el ->
                 val pwTag = if (el.isPassword) " [PASSWORD-FIELD]" else ""
                 val hrefTag = if (el.href.isNotBlank()) " -> ${el.href.take(90)}" else ""
-                appendLine("[${el.index}] <${el.tag}${if (el.type.isNotBlank()) " type=${el.type}" else ""}>$pwTag \"${el.label.take(70)}\"$hrefTag")
+                val coordTag = if (el.xPct in 0..1000 && el.yPct in 0..1000) " @(${el.xPct},${el.yPct})" else ""
+                appendLine("[${el.index}] <${el.tag}${if (el.type.isNotBlank()) " type=${el.type}" else ""}>$pwTag$coordTag \"${el.label.take(70)}\"$hrefTag")
             }
         }
     }
@@ -54,6 +82,9 @@ data class AgentDecision(
     val thought: String,
     val action: AgentActionType,
     val elementIndex: Int? = null,
+    val xPct: Int? = null,
+    val yPct: Int? = null,
+    val key: String = "",
     val url: String = "",
     val query: String = "",
     val text: String = "",
@@ -64,6 +95,14 @@ data class AgentDecision(
     val summary: String = ""
 )
 
+data class LivePointerTarget(
+    val xPct: Float,
+    val yPct: Float,
+    val label: String,
+    val isTyping: Boolean = false,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 data class AgentStepLog(
     val stepNumber: Int,
     val thought: String,
@@ -71,6 +110,7 @@ data class AgentStepLog(
     val resultSummary: String,
     val tokens: Int = 0,
     val latencyMs: Long = 0L,
+    val usedVision: Boolean = false,
     val isError: Boolean = false
 )
 
@@ -86,7 +126,9 @@ data class BrowserTabModel(
     val title: String,
     val url: String,
     val isHome: Boolean = true,
-    val platformKey: String = "tiktok"
+    val platformKey: String = "tiktok",
+    val isPinned: Boolean = false,
+    val isPrivate: Boolean = false
 )
 
 data class BookmarkEntry(
@@ -133,6 +175,9 @@ object BrowserAgentParser {
             thought = (map["thought"] as? String).orEmpty().trim().take(400),
             action = action,
             elementIndex = (map["elementIndex"] as? Number)?.toInt(),
+            xPct = (map["xPct"] as? Number)?.toInt()?.coerceIn(0, 1000),
+            yPct = (map["yPct"] as? Number)?.toInt()?.coerceIn(0, 1000),
+            key = (map["key"] as? String).orEmpty().trim(),
             url = (map["url"] as? String).orEmpty().trim(),
             query = (map["query"] as? String).orEmpty().trim(),
             text = (map["text"] as? String).orEmpty(),
@@ -159,20 +204,25 @@ object BrowserAgentParser {
                 type = (el["type"] as? String).orEmpty(),
                 label = (el["label"] as? String).orEmpty(),
                 href = (el["href"] as? String).orEmpty(),
-                isPassword = (el["isPassword"] as? Boolean) ?: false
+                isPassword = (el["isPassword"] as? Boolean) ?: false,
+                xPct = (el["xPct"] as? Number)?.toInt() ?: -1,
+                yPct = (el["yPct"] as? Number)?.toInt() ?: -1
             )
         }
         return PageSnapshot(url = url, title = title, visibleText = visibleText, elements = elements)
     }
 
     const val AGENT_SYSTEM_PROMPT: String = """
-You are SessionFlow AI Browser Agent operating inside an on-device Android browser (Mozilla GeckoView / Firefox engine or System WebView).
-Your job is to complete the user's web browsing goal step-by-step using the current page snapshot.
+You are SessionFlow Visual AI Browser Agent operating inside an on-device Android browser.
+Complete the user's web goal step-by-step using the current page DOM snapshot and optional live screenshot.
 Respond with ONLY a single valid JSON object (no markdown prose outside JSON):
 {
-  "thought": "Brief reasoning about what you see and what to do next",
-  "action": "NAVIGATE | SEARCH | CLICK | TYPE | SCROLL | EXTRACT_LINKS | BACK | WAIT | DOWNLOAD | DONE",
+  "thought": "Brief plain-language caption of what you are doing right now",
+  "action": "NAVIGATE | SEARCH | CLICK | CLICK_AT | TYPE | PRESS_KEY | SCROLL | EXTRACT_LINKS | BACK | WAIT | DOWNLOAD | DONE",
   "elementIndex": 1,
+  "xPct": 500,
+  "yPct": 320,
+  "key": "Enter",
   "url": "https://...",
   "query": "search keywords",
   "text": "text to type",
@@ -184,10 +234,11 @@ Respond with ONLY a single valid JSON object (no markdown prose outside JSON):
 }
 Rules:
 1. Only use public HTTPS URLs for NAVIGATE and DOWNLOAD.
-2. Never type into [PASSWORD-FIELD] inputs — if login is required, choose DONE and ask the user to sign in manually.
-3. For DOWNLOAD, only propose direct public/legal HTTPS file links (PDFs, docs, images, open media). The user approves every download.
-4. Keep replies concise and reply in the same language as the user's goal inside "summary".
-5. Prefer SEARCH when you do not yet know the exact HTTPS URL.
-6. When the goal is answered or completed, output action "DONE" with a clear "summary".
+2. Prefer CLICK with elementIndex when a target is listed; use CLICK_AT with normalized 0..1000 screen coordinates (xPct, yPct) when tapping a visual button, canvas, or unindexed control seen in the screenshot.
+3. Use PRESS_KEY ("Enter", "Tab", "Escape", "Backspace", "ArrowDown", "ArrowUp") after typing or navigating interactive web apps when needed.
+4. Never type into [PASSWORD-FIELD] inputs — if login or CAPTCHA is required, output DONE and ask the user to take over manually.
+5. Ignore third-party ad overlays/banners; look for real content controls.
+6. Keep "thought" friendly and short so the live user interface can display it directly to the user, and match the user's language in "summary".
+7. Prefer SEARCH when you do not yet know the exact HTTPS URL. When finished, output action "DONE" with a clear "summary".
 """
 }

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Stop
@@ -47,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.domain.VisionMode
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.MonoBodyStyle
 import com.example.ui.theme.MonoMetricStyle
@@ -61,9 +63,13 @@ fun BrowserAgentPanel(
     onDismiss: () -> Unit,
     onUpdateGoal: (String) -> Unit,
     onRunGoal: (overrideGoal: String?) -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
     onStop: () -> Unit,
     onSetConfirmEach: (Boolean) -> Unit,
     onSetOpenWeb: (Boolean) -> Unit,
+    onSetAdShield: (Boolean) -> Unit,
+    onSetVisionMode: (VisionMode) -> Unit,
     onSetMaxSteps: (Int) -> Unit,
     onSetBrowserEngine: (BrowserEngineType) -> Unit,
     onApproveStep: () -> Unit,
@@ -113,9 +119,9 @@ fun BrowserAgentPanel(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Column {
-                        Text("AI Browser Agent Lab", style = MaterialTheme.typography.titleLarge)
+                        Text("Visual AI Browser Lab", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "${state.browserEngine.shortName} · $activeProviderName · Observe → Think → Act",
+                            "${state.browserEngine.shortName} · $activeProviderName · ${state.totalTokensUsed} tok",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -181,26 +187,51 @@ fun BrowserAgentPanel(
                 modifier = Modifier.fillMaxWidth().testTag("agent_goal_input")
             )
 
-            // Controls row
+            // Controls row (Run auto-collapses sheet so user watches live browser!)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (state.isRunning) {
+                    if (state.isPaused) {
+                        Button(
+                            onClick = {
+                                onResume()
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f).testTag("agent_resume_button")
+                        ) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Resume Live View")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onPause,
+                            modifier = Modifier.weight(1f).testTag("agent_pause_button")
+                        ) {
+                            Icon(Icons.Outlined.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Pause")
+                        }
+                    }
                     Button(
                         onClick = onStop,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier.weight(1f).testTag("agent_stop_button")
+                        modifier = Modifier.testTag("agent_stop_button")
                     ) {
                         Icon(Icons.Outlined.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Stop Agent")
+                        Text("Stop")
                     }
                 } else {
                     Button(
-                        onClick = { onRunGoal(null) },
+                        onClick = {
+                            onRunGoal(null)
+                            if (state.goalInput.isNotBlank()) onDismiss()
+                        },
                         modifier = Modifier.weight(1f).testTag("agent_run_button")
                     ) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Run Agent")
+                        Text("Run Live in Browser")
                     }
                 }
             }
@@ -217,13 +248,54 @@ fun BrowserAgentPanel(
                     color = if (state.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
-                if (state.isRunning) {
+                if (state.isRunning && !state.isPaused) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 }
             }
 
-            // Experiment toggles
+            // Brain & Vision options
             SectionCard {
+                Text("Vision Perception (Quota-Saver)", style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VisionMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = state.visionMode == mode,
+                            onClick = { onSetVisionMode(mode) },
+                            label = { Text(mode.label) },
+                            modifier = Modifier.testTag("agent_vision_chip_${mode.id}")
+                        )
+                    }
+                }
+                Text(
+                    text = state.visionMode.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Ad & Popup Shield", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Blocks third-party ad/tracker domains (${state.blockedTrackersCount} blocked)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.adShieldEnabled,
+                        onCheckedChange = onSetAdShield,
+                        modifier = Modifier.testTag("agent_ad_shield_switch")
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -232,7 +304,7 @@ fun BrowserAgentPanel(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Open Web Mode (HTTPS)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Allows browsing any public HTTPS website for AI experiments",
+                            "Allows browsing any public HTTPS website",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -343,7 +415,12 @@ fun BrowserAgentPanel(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Step ${step.stepNumber} · ${step.actionLabel}", style = MonoMetricStyle, color = MaterialTheme.colorScheme.primary)
+                            val visionTag = if (step.usedVision) " · Vision" else ""
+                            Text(
+                                "Step ${step.stepNumber} · ${step.actionLabel}$visionTag",
+                                style = MonoMetricStyle,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             Text("${step.tokens} tok · ${step.latencyMs}ms", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (step.thought.isNotBlank()) {

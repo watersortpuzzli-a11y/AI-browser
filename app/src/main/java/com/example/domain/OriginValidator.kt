@@ -141,6 +141,49 @@ object OriginValidator {
         return isUrlAllowed(originHeader, allowedHosts)
     }
 
+    private val knownTrackerHosts: Set<String> = setOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "taboola.com",
+        "outbrain.com",
+        "criteo.com",
+        "popads.net",
+        "popcash.net",
+        "propellerads.com",
+        "adsterra.com",
+        "exoclick.com",
+        "juicyads.com",
+        "mgid.com",
+        "revcontent.com",
+        "scorecardresearch.com",
+        "quantserve.com",
+        "rubiconproject.com",
+        "pubmatic.com",
+        "openx.net",
+        "adnxs.com",
+        "amazon-adsystem.com",
+        "adsrvr.org",
+        "smartadserver.com",
+        "clickadu.com"
+    )
+
+    fun isKnownTrackerOrAdHost(
+        rawUrl: String?,
+        exemptHosts: Set<String> = sharedAuthHosts
+    ): Boolean {
+        val host = extractHttpsHost(rawUrl) ?: return false
+        val isExempt = exemptHosts.any { allowed ->
+            val clean = allowed.lowercase(Locale.US).trim().trimEnd('.')
+            clean.isNotEmpty() && (host == clean || host.endsWith(".$clean"))
+        }
+        if (isExempt) return false
+        return knownTrackerHosts.any { tracker ->
+            host == tracker || host.endsWith(".$tracker")
+        }
+    }
+
     /**
      * Allows safe browser-internal subframes/workers required by Google BotGuard,
      * OAuth bridges, ReCaptcha, and TikTok web login (`about:blank`, `about:srcdoc`,

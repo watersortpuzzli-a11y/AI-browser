@@ -1,16 +1,17 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -18,7 +19,11 @@ import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tab
+import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -27,6 +32,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -37,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.BookmarkEntry
@@ -49,12 +57,15 @@ import com.example.ui.theme.MonoBodyStyle
 fun TabsAndLibrarySheet(
     tabs: List<BrowserTabModel>,
     activeTabId: String,
+    recentlyClosedTab: BrowserTabModel? = null,
     bookmarks: List<BookmarkEntry>,
     history: List<HistoryEntry>,
     onDismiss: () -> Unit,
-    onNewTab: () -> Unit,
+    onNewTab: (isPrivate: Boolean) -> Unit,
     onSelectTab: (String) -> Unit,
+    onTogglePinTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
+    onRestoreLastClosedTab: () -> Unit = {},
     onOpenUrl: (String, String) -> Unit,
     onClearHistory: () -> Unit
 ) {
@@ -107,17 +118,65 @@ fun TabsAndLibrarySheet(
 
             when (selectedSection) {
                 0 -> {
-                    Button(
-                        onClick = {
-                            onNewTab()
-                            onDismiss()
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("New Tab")
+                        Button(
+                            onClick = {
+                                onNewTab(false)
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f).testTag("tabs_new_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("New Tab")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onNewTab(true)
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f).testTag("tabs_new_private_button")
+                        ) {
+                            Icon(Icons.Outlined.Shield, null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Private")
+                        }
                     }
+
+                    if (recentlyClosedTab != null) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Closed: ${recentlyClosedTab.title}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = onRestoreLastClosedTab) {
+                                    Icon(Icons.Outlined.Undo, null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Undo")
+                                }
+                            }
+                        }
+                    }
+
                     tabs.forEach { tab ->
                         val isActive = tab.id == activeTabId
                         SectionCard(
@@ -132,23 +191,63 @@ fun TabsAndLibrarySheet(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (tab.isPinned) {
+                                            Icon(
+                                                Icons.Outlined.Lock,
+                                                contentDescription = "Pinned tab",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        if (tab.isPrivate) {
+                                            Icon(
+                                                Icons.Outlined.Shield,
+                                                contentDescription = "Private tab",
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (isActive) "${tab.title} (Active)" else tab.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Text(
-                                        text = if (isActive) "${tab.title} (Active)" else tab.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (tab.isHome) "SessionFlow Home" else tab.url,
+                                        text = when {
+                                            tab.isHome && tab.isPrivate -> "Private Tab · No history saved"
+                                            tab.isHome -> "SessionFlow Home"
+                                            else -> tab.url
+                                        },
                                         style = MonoBodyStyle,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                IconButton(onClick = { onCloseTab(tab.id) }) {
-                                    Icon(Icons.Outlined.Close, contentDescription = "Close tab", modifier = Modifier.size(18.dp))
+                                IconButton(onClick = { onTogglePinTab(tab.id) }) {
+                                    Icon(
+                                        Icons.Outlined.PushPin,
+                                        contentDescription = if (tab.isPinned) "Unpin tab" else "Pin tab",
+                                        tint = if (tab.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onCloseTab(tab.id) },
+                                    enabled = !tab.isPinned
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = if (tab.isPinned) "Unpin before closing" else "Close tab",
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -157,7 +256,7 @@ fun TabsAndLibrarySheet(
 
                 1 -> {
                     if (bookmarks.isEmpty()) {
-                        Text("No bookmarks saved yet. Tap the star icon inside the browser to save pages.", style = MaterialTheme.typography.bodySmall)
+                        Text("No bookmarks saved yet. Tap Bookmark inside the browser menu to save pages.", style = MaterialTheme.typography.bodySmall)
                     } else {
                         bookmarks.forEachIndexed { idx, bm ->
                             if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

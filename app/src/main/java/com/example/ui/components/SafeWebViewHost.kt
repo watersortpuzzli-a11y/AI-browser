@@ -94,6 +94,7 @@ class SafeBrowserController : BrowserEngineController {
     override var allowedHosts: Set<String> = setOf("tiktok.com", "www.tiktok.com")
     override var allowAnyPublicHttps: Boolean = true
     override var desktopMode: Boolean = false
+    override var adShieldEnabled: Boolean = true
     private var defaultMobileUa: String = ""
 
     override fun isAllowed(url: String?): Boolean =
@@ -161,7 +162,9 @@ class SafeBrowserController : BrowserEngineController {
             (function() {
               try {
                 document.querySelectorAll('[data-sf-idx]').forEach(function(n) { n.removeAttribute('data-sf-idx'); });
-                var nodes = document.querySelectorAll('a[href], button, input, textarea, select, [role="button"]');
+                var vw = Math.max(window.innerWidth || 1, 1);
+                var vh = Math.max(window.innerHeight || 1, 1);
+                var nodes = document.querySelectorAll('a[href], button, input, textarea, select, [role="button"], [contenteditable="true"]');
                 var elements = [];
                 var idx = 1;
                 for (var i = 0; i < nodes.length && idx <= 40; i++) {
@@ -174,17 +177,21 @@ class SafeBrowserController : BrowserEngineController {
                   var href = el.getAttribute('href') || '';
                   if (!label && !href && tag !== 'input' && tag !== 'textarea') continue;
                   el.setAttribute('data-sf-idx', String(idx));
+                  var cx = Math.max(0, Math.min(1000, Math.round(((rect.left + rect.width / 2) / vw) * 1000)));
+                  var cy = Math.max(0, Math.min(1000, Math.round(((rect.top + rect.height / 2) / vh) * 1000)));
                   elements.push({
                     index: idx,
                     tag: tag,
                     type: type,
                     label: label.slice(0, 75),
                     href: (href && href.indexOf('http') === 0) ? href.slice(0, 120) : '',
-                    isPassword: (type === 'password')
+                    isPassword: (type === 'password'),
+                    xPct: cx,
+                    yPct: cy
                   });
                   idx++;
                 }
-                var bodyText = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim().slice(0, 3500);
+                var bodyText = (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').trim().slice(0, 3200);
                 return JSON.stringify({
                   url: location.href,
                   title: document.title || '',
@@ -201,6 +208,28 @@ class SafeBrowserController : BrowserEngineController {
         return BrowserAgentParser.parseSnapshot(unquoted)
     }
 
+    override suspend fun captureScreenshotBase64(): String? = suspendCancellableCoroutine { cont ->
+        val wv = webView
+        if (wv == null) {
+            cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        wv.post {
+            val encoded = runCatching {
+                val w = wv.width.coerceAtLeast(1)
+                val h = wv.height.coerceAtLeast(1)
+                if (w < 8 || h < 8) return@runCatching null
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+                val canvas = android.graphics.Canvas(bmp)
+                wv.draw(canvas)
+                val b64 = bitmapToScaledJpegBase64(bmp)
+                bmp.recycle()
+                b64
+            }.getOrNull()
+            if (cont.isActive) cont.resume(encoded)
+        }
+    }
+
     override suspend fun clickElement(index: Int): String {
         val script = """
             (function() {
@@ -208,10 +237,36 @@ class SafeBrowserController : BrowserEngineController {
               if (!el) return 'Element [$index] not found on current page.';
               el.scrollIntoView({ behavior: 'smooth', block: 'center' });
               var prevOutline = el.style.outline;
-              el.style.outline = '3px solid #0F5C6E';
+              el.style.outline = '3px solid #22D3EE';
               setTimeout(function() { el.style.outline = prevOutline; }, 900);
               el.click();
               return 'Clicked [' + $index + '] ' + (el.innerText || el.getAttribute('aria-label') || el.tagName).slice(0, 60);
+            })();
+        """.trimIndent()
+        return unquoteJsString(evaluateJs(script))
+    }
+
+    override suspend fun clickAt(xPct: Int, yPct: Int): String {
+        val cx = xPct.coerceIn(0, 1000)
+        val cy = yPct.coerceIn(0, 1000)
+        val script = """
+            (function() {
+              var vw = Math.max(window.innerWidth || 1, 1);
+              var vh = Math.max(window.innerHeight || 1, 1);
+              var px = Math.max(1, Math.min(vw - 1, Math.round(($cx / 1000) * vw)));
+              var py = Math.max(1, Math.min(vh - 1, Math.round(($cy / 1000) * vh)));
+              var el = document.elementFromPoint(px, py);
+              if (!el) return 'No interactive target at ($cx, $cy).';
+              if ((el.getAttribute && (el.getAttribute('type') || '').toLowerCase() === 'password')) {
+                return 'Password field detected at ($cx, $cy). Pausing for manual entry.';
+              }
+              try {
+                el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: px, clientY: py }));
+                el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: px, clientY: py }));
+                if (el.click) el.click();
+                if (el.focus) el.focus();
+              } catch (e) {}
+              return 'Tapped ($cx, $cy) on ' + (el.innerText || el.getAttribute('aria-label') || el.tagName || 'element').replace(/\s+/g, ' ').trim().slice(0, 50);
             })();
         """.trimIndent()
         return unquoteJsString(evaluateJs(script))
@@ -252,14 +307,82 @@ class SafeBrowserController : BrowserEngineController {
         return unquoteJsString(evaluateJs(script))
     }
 
+    override suspend fun pressKey(keyName: String): String {
+        val escapedKey = JSONObject.quote(keyName)
+        val script = """
+            (function() {
+              var k = $escapedKey;
+              var target = document.activeElement || document.body || document.documentElement;
+              if (!target) return 'No active element for key ' + k;
+              if (k === 'Enter') {
+                var form = target.closest ? target.closest('form') : null;
+                if (form) {
+                  if (form.requestSubmit) form.requestSubmit(); else form.submit();
+                  return 'Pressed Enter (submitted form).';
+                }
+              }
+              var codes = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, ArrowDown: 40, ArrowUp: 38 };
+              var kc = codes[k] || 0;
+              var opts = { key: k, code: k, keyCode: kc, which: kc, bubbles: true, cancelable: true };
+              target.dispatchEvent(new KeyboardEvent('keydown', opts));
+              target.dispatchEvent(new KeyboardEvent('keypress', opts));
+              target.dispatchEvent(new KeyboardEvent('keyup', opts));
+              return 'Pressed key ' + k;
+            })();
+        """.trimIndent()
+        return unquoteJsString(evaluateJs(script))
+    }
+
     override suspend fun scrollPage(direction: String): String {
         val js = when (direction.lowercase()) {
-            "up" -> "window.scrollBy(0, -Math.round(window.innerHeight * 0.8)); 'Scrolled up.'"
-            "top" -> "window.scrollTo(0, 0); 'Scrolled to top.'"
-            "bottom" -> "window.scrollTo(0, document.body.scrollHeight); 'Scrolled to bottom.'"
-            else -> "window.scrollBy(0, Math.round(window.innerHeight * 0.8)); 'Scrolled down.'"
+            "up" -> "window.scrollBy({ top: -Math.round(window.innerHeight * 0.8), behavior: 'smooth' }); 'Scrolled up.'"
+            "top" -> "window.scrollTo({ top: 0, behavior: 'smooth' }); 'Scrolled to top.'"
+            "bottom" -> "window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }); 'Scrolled to bottom.'"
+            else -> "window.scrollBy({ top: Math.round(window.innerHeight * 0.8), behavior: 'smooth' }); 'Scrolled down.'"
         }
         return unquoteJsString(evaluateJs("(function(){ $js })()"))
+    }
+
+    override suspend fun findInPage(query: String): String {
+        val q = JSONObject.quote(query.trim())
+        val script = """
+            (function() {
+              var q = $q;
+              if (!q) return 'Empty search query.';
+              var found = false;
+              try { found = window.find(q, false, false, true, false, true, false); } catch (e) {}
+              return found ? ('Found "' + q + '" on page.') : ('No match for "' + q + '".');
+            })();
+        """.trimIndent()
+        return unquoteJsString(evaluateJs(script))
+    }
+
+    override suspend fun setPageVisualMode(readerMode: Boolean, forceDark: Boolean) {
+        val script = """
+            (function() {
+              var rId = '__sf_reader_css';
+              var oldR = document.getElementById(rId);
+              if (${if (readerMode) "true" else "false"}) {
+                if (!oldR) {
+                  var st = document.createElement('style');
+                  st.id = rId;
+                  st.textContent = "aside,[class*='sidebar'],[class*='banner'],[class*='cookie'],[id*='cookie'],[class*='ad-'],[id*='ad-'],iframe[src*='ads']{display:none!important;} body{max-width:740px!important;margin:0 auto!important;padding:16px!important;line-height:1.68!important;font-size:17px!important;}";
+                  document.head.appendChild(st);
+                }
+              } else if (oldR && oldR.parentNode) { oldR.parentNode.removeChild(oldR); }
+              var dId = '__sf_force_dark_css';
+              var oldD = document.getElementById(dId);
+              if (${if (forceDark) "true" else "false"}) {
+                if (!oldD) {
+                  var dk = document.createElement('style');
+                  dk.id = dId;
+                  dk.textContent = "html{filter:invert(0.9) hue-rotate(180deg)!important;background:#111!important;} img,video,picture,canvas,svg{filter:invert(1) hue-rotate(180deg)!important;}";
+                  document.head.appendChild(dk);
+                }
+              } else if (oldD && oldD.parentNode) { oldD.parentNode.removeChild(oldD); }
+            })();
+        """.trimIndent()
+        evaluateJs(script)
     }
 
     override suspend fun extractLinksSummary(): String {
@@ -421,10 +544,12 @@ fun SafeWebViewHost(
     allowedHosts: Set<String>,
     allowAnyPublicHttps: Boolean,
     desktopMode: Boolean,
+    adShieldEnabled: Boolean = true,
     onPageChanged: (url: String, title: String?) -> Unit,
     onProgressChanged: (Int) -> Unit,
     onHttpError: (statusCode: Int, url: String) -> Unit,
     onBlockedNavigation: (url: String) -> Unit,
+    onTrackerBlocked: (url: String) -> Unit = {},
     onDownloadRequested: (PendingDownloadRequest) -> Unit,
     onSwitchToGeckoView: (() -> Unit)? = null,
     onGoogleAccountDetected: (email: String, displayName: String) -> Unit = { _, _ -> },
@@ -433,6 +558,7 @@ fun SafeWebViewHost(
     controller.allowedHosts = allowedHosts
     controller.allowAnyPublicHttps = allowAnyPublicHttps
     controller.desktopMode = desktopMode
+    controller.adShieldEnabled = adShieldEnabled
     var renderErrorMessage by remember(controller) { mutableStateOf<String?>(null) }
     var retryToken by remember(controller) { mutableIntStateOf(0) }
     var popupWebView by remember(controller, retryToken) { mutableStateOf<WebView?>(null) }
@@ -485,11 +611,31 @@ fun SafeWebViewHost(
 
     val client = remember(controller, retryToken) {
         object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                val targetUrl = request.url?.toString().orEmpty()
+                if (controller.adShieldEnabled &&
+                    OriginValidator.isKnownTrackerOrAdHost(targetUrl, controller.allowedHosts)
+                ) {
+                    onTrackerBlocked(targetUrl)
+                    return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView,
                 request: WebResourceRequest
             ): Boolean {
                 val targetUrl = request.url?.toString().orEmpty()
+                if (controller.adShieldEnabled &&
+                    OriginValidator.isKnownTrackerOrAdHost(targetUrl, controller.allowedHosts)
+                ) {
+                    onTrackerBlocked(targetUrl)
+                    return true
+                }
                 if (OriginValidator.isInternalFrameUriAllowed(targetUrl) { controller.isAllowed(it) } ||
                     (!request.isForMainFrame && targetUrl.startsWith("data:", ignoreCase = true))
                 ) {
@@ -759,6 +905,7 @@ fun SafeWebViewHost(
             if (view is WebView) {
                 controller.allowedHosts = allowedHosts
                 controller.allowAnyPublicHttps = allowAnyPublicHttps
+                controller.adShieldEnabled = adShieldEnabled
                 if (controller.desktopMode != desktopMode) {
                     controller.applyDesktopMode(desktopMode)
                 }
