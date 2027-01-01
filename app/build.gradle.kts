@@ -16,8 +16,12 @@ android {
     applicationId = "com.aistudio.sessionflow.qrmxpk"
     minSdk = 24
     targetSdk = 37
-    versionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 1
-    versionName = (project.findProperty("appVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0"
+    val ciVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()
+      ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    val ciVersionName = (project.findProperty("appVersionName") as? String)?.takeIf { it.isNotBlank() }
+      ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.let { "1.0.$it" }
+    versionCode = ciVersionCode ?: 1
+    versionName = ciVersionName ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
