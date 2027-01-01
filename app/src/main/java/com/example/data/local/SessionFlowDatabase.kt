@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.WorkflowMode
 import java.time.LocalDate
 
@@ -14,9 +16,10 @@ import java.time.LocalDate
         WhitelistEntryEntity::class,
         AiDraftEntity::class,
         AuditLogEntity::class,
-        PlatformOriginEntity::class
+        PlatformOriginEntity::class,
+        UpdateRepositoryEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class SessionFlowDatabase : RoomDatabase() {
@@ -26,9 +29,35 @@ abstract class SessionFlowDatabase : RoomDatabase() {
     abstract fun aiDraftDao(): AiDraftDao
     abstract fun auditLogDao(): AuditLogDao
     abstract fun platformOriginDao(): PlatformOriginDao
+    abstract fun updateRepositoryDao(): UpdateRepositoryDao
 
     companion object {
         const val DB_NAME = "sessionflow.db"
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `update_repositories` (
+                        `id` TEXT NOT NULL,
+                        `normalizedKey` TEXT NOT NULL,
+                        `owner` TEXT NOT NULL,
+                        `repo` TEXT NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `priority` INTEGER NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        `tokenRef` TEXT NOT NULL,
+                        `isDefault` INTEGER NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_update_repositories_normalizedKey` ON `update_repositories` (`normalizedKey`)"
+                )
+            }
+        }
 
         @Volatile
         private var instance: SessionFlowDatabase? = null
@@ -40,11 +69,26 @@ abstract class SessionFlowDatabase : RoomDatabase() {
                     SessionFlowDatabase::class.java,
                     DB_NAME
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_1_2)
                     .build()
                     .also { instance = it }
             }
         }
+
+        val defaultUpdateRepositories: List<UpdateRepositoryEntity> = listOf(
+            UpdateRepositoryEntity(
+                id = "default_ai_browser",
+                normalizedKey = "watersortpuzzli-a11y/ai-browser",
+                owner = "watersortpuzzli-a11y",
+                repo = "AI-browser",
+                label = "Official",
+                priority = 100,
+                enabled = true,
+                tokenRef = "gh_update_token_default_ai_browser",
+                isDefault = true,
+                createdAtMs = 1L
+            )
+        )
 
         val defaultOrigins: List<PlatformOriginEntity> = listOf(
             PlatformOriginEntity(

@@ -151,6 +151,10 @@ jobs:
         with:
           tag_name: ${{ env.TAG_NAME }}
           name: SessionFlow ${{ env.TAG_NAME }}
+          body: |
+            versionCode: ${{ env.VERSION_CODE }}
+            versionName: ${{ env.VERSION_NAME }}
+            applicationId: com.aistudio.sessionflow.qrmxpk
           draft: false
           prerelease: false
           generate_release_notes: true

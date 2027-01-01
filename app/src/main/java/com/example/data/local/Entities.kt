@@ -97,3 +97,20 @@ data class PlatformOriginEntity(
     val isBuiltIn: Boolean = true,
     val createdAtMs: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "update_repositories",
+    indices = [Index(value = ["normalizedKey"], unique = true)]
+)
+data class UpdateRepositoryEntity(
+    @PrimaryKey val id: String,
+    val normalizedKey: String,
+    val owner: String,
+    val repo: String,
+    val label: String = "",
+    val priority: Int = 0,
+    val enabled: Boolean = true,
+    val tokenRef: String = "",
+    val isDefault: Boolean = false,
+    val createdAtMs: Long = System.currentTimeMillis()
+)

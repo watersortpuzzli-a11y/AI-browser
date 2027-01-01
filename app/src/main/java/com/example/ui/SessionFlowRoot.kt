@@ -52,6 +52,7 @@ import com.example.R
 import com.example.ui.components.BrowserEngineType
 import com.example.ui.components.DualEngineBrowserController
 import com.example.ui.components.SessionHealthBadge
+import com.example.ui.components.UpdateConfirmationDialog
 import com.example.ui.screens.AiStudioScreen
 import com.example.ui.screens.LogsScreen
 import com.example.ui.screens.QueueScreen
@@ -62,6 +63,7 @@ import com.example.ui.viewmodel.AiStudioViewModel
 import com.example.ui.viewmodel.AppUiEvent
 import com.example.ui.viewmodel.BrowserAgentViewModel
 import com.example.ui.viewmodel.SessionFlowViewModel
+import com.example.ui.viewmodel.UpdateViewModel
 
 enum class AppDestination(
     val labelRes: Int,
@@ -81,7 +83,8 @@ enum class AppDestination(
 fun SessionFlowRoot(
     mainViewModel: SessionFlowViewModel,
     aiViewModel: AiStudioViewModel,
-    browserAgentViewModel: BrowserAgentViewModel
+    browserAgentViewModel: BrowserAgentViewModel,
+    updateViewModel: UpdateViewModel
 ) {
     val sessionState by mainViewModel.sessionState.collectAsStateWithLifecycle()
     val origins by mainViewModel.platformOrigins.collectAsStateWithLifecycle()
@@ -95,6 +98,7 @@ fun SessionFlowRoot(
     val aiState by aiViewModel.uiState.collectAsStateWithLifecycle()
     val drafts by aiViewModel.drafts.collectAsStateWithLifecycle()
     val agentState by browserAgentViewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(AppDestination.SESSION) }
     var showSettings by remember { mutableStateOf(false) }
@@ -319,7 +323,27 @@ fun SessionFlowRoot(
                 browserController.activeEngine = engine
                 browserAgentViewModel.setBrowserEngine(engine)
             },
-            onClearTestMessage = aiViewModel::clearConnectionMessage
+            onClearTestMessage = aiViewModel::clearConnectionMessage,
+            updateState = updateState,
+            onCheckUpdates = updateViewModel::checkForUpdates,
+            onQuickAddUpdateRepo = updateViewModel::quickAddRepository,
+            onSaveUpdateSource = updateViewModel::saveSource,
+            onToggleUpdateSourceEnabled = updateViewModel::toggleSourceEnabled,
+            onRemoveUpdateSource = updateViewModel::removeSource,
+            onDeleteUpdateSourceToken = updateViewModel::deleteSourceToken,
+            onResetUpdateSources = updateViewModel::resetDefaultSources,
+            onReviewWinningUpdate = {
+                updateState.summary?.winner?.let(updateViewModel::openCandidateDialog)
+            }
+        )
+    }
+
+    if (updateState.pendingCandidate != null) {
+        UpdateConfirmationDialog(
+            state = updateState,
+            onDismiss = updateViewModel::dismissCandidateDialog,
+            onDownloadAndVerify = updateViewModel::downloadAndVerifyWinner,
+            onInstallVerified = updateViewModel::confirmInstallVerifiedApk
         )
     }
 }

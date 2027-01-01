@@ -197,6 +197,29 @@ class KeystoreVault(
         prefs.edit().putString("active_platform_key", platformKey).apply()
     }
 
+    // === Optional fine-grained read-only tokens for private GitHub update repos ===
+    fun setUpdateToken(tokenRef: String, rawToken: String) {
+        val safeRef = tokenRef.trim()
+        if (safeRef.isEmpty()) return
+        putEncrypted("upd_tok_$safeRef", rawToken.trim())
+    }
+
+    fun getUpdateToken(tokenRef: String): String? {
+        val safeRef = tokenRef.trim()
+        if (safeRef.isEmpty()) return null
+        return getEncrypted("upd_tok_$safeRef")
+    }
+
+    fun deleteUpdateToken(tokenRef: String) {
+        val safeRef = tokenRef.trim()
+        if (safeRef.isEmpty()) return
+        removeEncrypted("upd_tok_$safeRef")
+    }
+
+    fun hasUpdateToken(tokenRef: String): Boolean = !getUpdateToken(tokenRef).isNullOrBlank()
+
+    fun getMaskedUpdateToken(tokenRef: String): String = maskSecret(getUpdateToken(tokenRef))
+
     companion object {
         const val PREFS_NAME = "sessionflow_vault"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"

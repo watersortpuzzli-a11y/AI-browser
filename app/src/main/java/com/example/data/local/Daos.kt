@@ -143,3 +143,36 @@ interface PlatformOriginDao {
     @Query("DELETE FROM platform_origins WHERE platformKey = :platformKey AND isBuiltIn = 0")
     suspend fun deleteCustom(platformKey: String)
 }
+
+@Dao
+interface UpdateRepositoryDao {
+    @Query("SELECT * FROM update_repositories ORDER BY priority DESC, createdAtMs ASC")
+    fun observeAll(): Flow<List<UpdateRepositoryEntity>>
+
+    @Query("SELECT * FROM update_repositories ORDER BY priority DESC, createdAtMs ASC")
+    suspend fun getAll(): List<UpdateRepositoryEntity>
+
+    @Query("SELECT * FROM update_repositories WHERE normalizedKey = :normalizedKey LIMIT 1")
+    suspend fun findByNormalizedKey(normalizedKey: String): UpdateRepositoryEntity?
+
+    @Query("SELECT COUNT(*) FROM update_repositories")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(entity: UpdateRepositoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnoreAll(entities: List<UpdateRepositoryEntity>)
+
+    @Update
+    suspend fun update(entity: UpdateRepositoryEntity)
+
+    @Query("UPDATE update_repositories SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: String, enabled: Boolean)
+
+    @Query("DELETE FROM update_repositories WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM update_repositories")
+    suspend fun clearAll()
+}

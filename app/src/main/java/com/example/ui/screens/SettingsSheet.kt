@@ -50,11 +50,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AiProvider
+import com.example.domain.UpdateSource
 import com.example.ui.components.BrowserEngineType
 import com.example.ui.components.SectionCard
+import com.example.ui.components.UpdateSourcesSection
 import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.SettingsUiState
+import com.example.ui.viewmodel.UpdateUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,7 +81,23 @@ fun SettingsSheet(
     onSetThemeMode: (ThemeMode) -> Unit,
     activeBrowserEngine: BrowserEngineType,
     onSetBrowserEngine: (BrowserEngineType) -> Unit,
-    onClearTestMessage: () -> Unit
+    onClearTestMessage: () -> Unit,
+    updateState: UpdateUiState,
+    onCheckUpdates: () -> Unit,
+    onQuickAddUpdateRepo: (String) -> Unit,
+    onSaveUpdateSource: (
+        existingId: String?,
+        rawInput: String,
+        label: String,
+        priority: Int,
+        enabled: Boolean,
+        newTokenInput: String
+    ) -> String?,
+    onToggleUpdateSourceEnabled: (String, Boolean) -> Unit,
+    onRemoveUpdateSource: (String) -> Unit,
+    onDeleteUpdateSourceToken: (UpdateSource) -> Unit,
+    onResetUpdateSources: () -> Unit,
+    onReviewWinningUpdate: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var editingProvider by remember { mutableStateOf(settingsState.activeProvider) }
@@ -336,6 +355,19 @@ fun SettingsSheet(
                     }
                 }
             }
+
+            // Multi-source GitHub Releases updater (allowlist only)
+            UpdateSourcesSection(
+                state = updateState,
+                onCheckUpdates = onCheckUpdates,
+                onQuickAddRepo = onQuickAddUpdateRepo,
+                onSaveSource = onSaveUpdateSource,
+                onToggleEnabled = onToggleUpdateSourceEnabled,
+                onRemoveSource = onRemoveUpdateSource,
+                onDeleteToken = onDeleteUpdateSourceToken,
+                onResetDefaults = onResetUpdateSources,
+                onReviewWinner = onReviewWinningUpdate
+            )
         }
     }
 
