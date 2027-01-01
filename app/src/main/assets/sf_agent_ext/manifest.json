@@ -1,0 +1,24 @@
+{
+  "manifest_version": 2,
+  "name": "SessionFlow Agent Bridge",
+  "version": "1.0.0",
+  "description": "Local structured DOM bridge between SessionFlow AI Browser Agent and GeckoView.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "sessionflow-agent@example.local"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

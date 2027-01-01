@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">SessionFlow</string>
+    <string name="nav_session">Session</string>
+    <string name="nav_rules">Rules</string>
+    <string name="nav_queue">Queue</string>
+    <string name="nav_ai">AI</string>
+    <string name="nav_logs">Logs</string>
+    <string name="cd_settings">Open BYOK AI and Security Settings</string>
+    <string name="cd_pause_automation">Pause automation immediately</string>
+    <string name="cd_clear_session">Clear session cookies and cache</string>
+    <string name="cd_add_origin">Add custom HTTPS origin</string>
+    <string name="cd_refresh_page">Reload embedded browser page</string>
+    <string name="cd_navigate_back">Navigate back in browser</string>
+    <string name="cd_import_targets">Import targets from file</string>
+    <string name="cd_paste_targets">Paste handles or URLs</string>
+    <string name="cd_start_queue">Start queue execution</string>
+    <string name="cd_pause_queue">Pause queue execution</string>
+    <string name="cd_step_queue">Run single queue item</string>
+    <string name="cd_export_logs">Export sanitized logs</string>
+    <string name="cd_wipe_logs">Wipe all audit logs</string>
+    <string name="cd_close_settings">Close settings</string>
+    <string name="cd_toggle_key_visibility">Toggle API key visibility</string>
+</resources>

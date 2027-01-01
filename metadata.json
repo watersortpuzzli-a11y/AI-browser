@@ -1,0 +1,6 @@
+{
+  "name": "SessionFlow",
+  "description": "Guided social account management and workflow client with an isolated embedded browser, Room-backed queue state machine, BYOK AI connectors, and safety guardrails.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
