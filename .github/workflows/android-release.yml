@@ -151,7 +151,7 @@ jobs:
 
           # Attempt to build compact SFP1 delta patch against the previous published release APK
           if command -v gh >/dev/null 2>&1 && [ -f scripts/make_apk_patch.py ]; then
-            PREV_TAG="$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // empty' 2>/dev/null || true)"
+            PREV_TAG="$(gh release list --limit 5 --exclude-drafts --exclude-pre-releases --json tagName --jq "[.[] | select(.tagName != \"$TAG_NAME\")][0].tagName // empty" 2>/dev/null || true)"
             if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TAG_NAME" ]; then
               PREV_CODE="$(printf '%s' "$PREV_TAG" | sed -nE 's/^v?1\.0\.([0-9]+)$/\1/p')"
               if [ -n "$PREV_CODE" ] && [ "$PREV_CODE" -lt "$VERSION_CODE" ]; then

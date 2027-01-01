@@ -7,7 +7,6 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.net.URI
 import java.util.Locale
 import java.util.UUID
 
@@ -238,8 +237,8 @@ class SavedLoginVault(private val vault: KeystoreVault) {
 
         fun normalizeHttpsOrigin(rawOrigin: String?): String? {
             val host = extractHost(rawOrigin) ?: return null
-            val uri = runCatching { URI(addHttpsIfBareHost(rawOrigin!!)) }.getOrNull() ?: return null
-            val port = uri.port
+            val url = runCatching { java.net.URL(addHttpsIfBareHost(rawOrigin!!)) }.getOrNull() ?: return null
+            val port = url.port
             return if (port > 0 && port != 443) "https://$host:$port" else "https://$host"
         }
 

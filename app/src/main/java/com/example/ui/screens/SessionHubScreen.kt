@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -115,7 +118,7 @@ fun SessionHubScreen(
     activeProviderName: String,
     browserController: DualEngineBrowserController,
     onSelectPlatform: (PlatformOriginEntity) -> Unit,
-    onAddCustomOrigin: (label: String, url: String, onError: (String) -> Unit, onSuccess: () -> Unit) -> Unit,
+    onAddCustomOrigin: (label: String, url: String, onError: (String) -> Unit, onSuccess: (normalizedUrl: String) -> Unit) -> Unit,
     onPauseAutomation: () -> Unit,
     onClearSession: () -> Unit,
     onMarkVerified: (String) -> Unit,
@@ -163,6 +166,10 @@ fun SessionHubScreen(
     browserController.allowAnyPublicHttps = agentState.openWebExperimentEnabled
 
     val isBookmarked = agentState.bookmarks.any { it.url == sessionState.currentUrl }
+
+    LaunchedEffect(showBrowser, activeTab.id, agentState.browserEngine) {
+        progress = 0
+    }
 
     BackHandler(enabled = showBrowser) {
         if (!browserController.goBack()) {
@@ -596,8 +603,9 @@ fun SessionHubScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp)
-                            .clickable { onOpenQueueTab() },
+                            .heightIn(min = 48.dp)
+                            .clickable { onOpenQueueTab() }
+                            .padding(horizontal = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -812,45 +820,47 @@ fun SessionHubScreen(
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 val targetUrl = activeTab.url.ifBlank { activeOrigin?.baseUrl ?: "https://www.tiktok.com/" }
-                when (agentState.browserEngine) {
-                    BrowserEngineType.GECKOVIEW -> GeckoViewHost(
-                        controller = browserController.geckoController,
-                        initialUrl = targetUrl,
-                        allowedHosts = allowedHosts,
-                        allowAnyPublicHttps = agentState.openWebExperimentEnabled,
-                        desktopMode = agentState.desktopModeEnabled,
-                        onPageChanged = onPageChanged,
-                        onProgressChanged = { progress = it },
-                        onHttpError = onHttpError,
-                        onBlockedNavigation = onBlockedNavigation,
-                        onDownloadRequested = { req -> agentViewModel.requestDownload(req) },
-                        onSwitchToWebView = {
-                            browserController.activeEngine = BrowserEngineType.SYSTEM_WEBVIEW
-                            agentViewModel.setBrowserEngine(BrowserEngineType.SYSTEM_WEBVIEW)
-                        },
-                        savedLoginVault = savedLoginVault,
-                        onGoogleAccountDetected = onGoogleAccountDetected,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                key(activeTab.id) {
+                    when (agentState.browserEngine) {
+                        BrowserEngineType.GECKOVIEW -> GeckoViewHost(
+                            controller = browserController.geckoController,
+                            initialUrl = targetUrl,
+                            allowedHosts = allowedHosts,
+                            allowAnyPublicHttps = agentState.openWebExperimentEnabled,
+                            desktopMode = agentState.desktopModeEnabled,
+                            onPageChanged = onPageChanged,
+                            onProgressChanged = { progress = it },
+                            onHttpError = onHttpError,
+                            onBlockedNavigation = onBlockedNavigation,
+                            onDownloadRequested = { req -> agentViewModel.requestDownload(req) },
+                            onSwitchToWebView = {
+                                browserController.activeEngine = BrowserEngineType.SYSTEM_WEBVIEW
+                                agentViewModel.setBrowserEngine(BrowserEngineType.SYSTEM_WEBVIEW)
+                            },
+                            savedLoginVault = savedLoginVault,
+                            onGoogleAccountDetected = onGoogleAccountDetected,
+                            modifier = Modifier.fillMaxSize()
+                        )
 
-                    BrowserEngineType.SYSTEM_WEBVIEW -> SafeWebViewHost(
-                        controller = browserController.webViewController,
-                        initialUrl = targetUrl,
-                        allowedHosts = allowedHosts,
-                        allowAnyPublicHttps = agentState.openWebExperimentEnabled,
-                        desktopMode = agentState.desktopModeEnabled,
-                        onPageChanged = onPageChanged,
-                        onProgressChanged = { progress = it },
-                        onHttpError = onHttpError,
-                        onBlockedNavigation = onBlockedNavigation,
-                        onDownloadRequested = { req -> agentViewModel.requestDownload(req) },
-                        onSwitchToGeckoView = {
-                            browserController.activeEngine = BrowserEngineType.GECKOVIEW
-                            agentViewModel.setBrowserEngine(BrowserEngineType.GECKOVIEW)
-                        },
-                        onGoogleAccountDetected = onGoogleAccountDetected,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                        BrowserEngineType.SYSTEM_WEBVIEW -> SafeWebViewHost(
+                            controller = browserController.webViewController,
+                            initialUrl = targetUrl,
+                            allowedHosts = allowedHosts,
+                            allowAnyPublicHttps = agentState.openWebExperimentEnabled,
+                            desktopMode = agentState.desktopModeEnabled,
+                            onPageChanged = onPageChanged,
+                            onProgressChanged = { progress = it },
+                            onHttpError = onHttpError,
+                            onBlockedNavigation = onBlockedNavigation,
+                            onDownloadRequested = { req -> agentViewModel.requestDownload(req) },
+                            onSwitchToGeckoView = {
+                                browserController.activeEngine = BrowserEngineType.GECKOVIEW
+                                agentViewModel.setBrowserEngine(BrowserEngineType.GECKOVIEW)
+                            },
+                            onGoogleAccountDetected = onGoogleAccountDetected,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }
@@ -901,10 +911,6 @@ fun SessionHubScreen(
             onNewTab = { agentViewModel.openNewTab() },
             onSelectTab = { id ->
                 agentViewModel.switchTab(id)
-                val target = agentState.tabs.firstOrNull { it.id == id }
-                if (target != null && !target.isHome) {
-                    browserController.loadAllowedUrl(target.url)
-                }
             },
             onCloseTab = agentViewModel::closeTab,
             onOpenUrl = { url, title -> openUrlInActiveTab(url, title) },
@@ -944,9 +950,13 @@ fun SessionHubScreen(
         AddOriginDialog(
             onDismiss = { showAddOriginDialog = false },
             onConfirm = { label, url, setError ->
-                onAddCustomOrigin(label, url, { setError(it) }) {
+                onAddCustomOrigin(label, url, { setError(it) }) { normalizedUrl ->
                     showAddOriginDialog = false
-                    agentViewModel.setActiveTabBrowserState(isHome = false, url = url, title = label)
+                    agentViewModel.setActiveTabBrowserState(
+                        isHome = false,
+                        url = normalizedUrl,
+                        title = label.trim().ifEmpty { OriginValidator.extractHttpsHost(normalizedUrl) ?: normalizedUrl }
+                    )
                 }
             }
         )

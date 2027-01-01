@@ -433,8 +433,8 @@ fun SafeWebViewHost(
     controller.allowedHosts = allowedHosts
     controller.allowAnyPublicHttps = allowAnyPublicHttps
     controller.desktopMode = desktopMode
-    var renderErrorMessage by remember { mutableStateOf<String?>(null) }
-    var retryToken by remember { mutableIntStateOf(0) }
+    var renderErrorMessage by remember(controller) { mutableStateOf<String?>(null) }
+    var retryToken by remember(controller) { mutableIntStateOf(0) }
     var popupWebView by remember(controller, retryToken) { mutableStateOf<WebView?>(null) }
     var popupUrl by remember(controller, retryToken) { mutableStateOf("") }
     val useSoftwareLayer = remember { SafeBrowserController.shouldUseSoftwareLayer() }
@@ -516,37 +516,11 @@ fun SafeWebViewHost(
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                onProgressChanged(100)
                 runCatching { CookieManager.getInstance().flush() }
                 if (!url.isNullOrBlank() && controller.isAllowed(url)) {
                     onPageChanged(url, view.title)
-                    val host = SavedLoginVault.extractHost(url).orEmpty()
-                    if (host == "accounts.google.com" || host == "myaccount.google.com" || host == "www.google.com") {
-                        runCatching {
-                            view.evaluateJavascript(
-                                """
-                                (function(){
-                                  try {
-                                    var el = document.querySelector('[data-email], [data-identifier]');
-                                    var e = el ? (el.getAttribute('data-email') || el.getAttribute('data-identifier') || '').trim() : '';
-                                    if (!e) {
-                                      var a = document.querySelector('a[aria-label*="@"], div[aria-label*="@gmail.com"]');
-                                      if (a) {
-                                        var m = (a.getAttribute('aria-label') || '').match(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/);
-                                        if (m && m[1]) e = m[1];
-                                      }
-                                    }
-                                    return e || '';
-                                  } catch (err) { return ''; }
-                                })();
-                                """.trimIndent()
-                            ) { raw ->
-                                val cleaned = raw?.trim()?.trim('"').orEmpty()
-                                if (cleaned.contains("@") && !cleaned.equals("null", ignoreCase = true)) {
-                                    onGoogleAccountDetected(cleaned, "")
-                                }
-                            }
-                        }
-                    }
+                    detectGoogleAccountInWebView(view, url, onGoogleAccountDetected)
                 }
             }
 
@@ -568,6 +542,7 @@ fun SafeWebViewHost(
             ) {
                 val url = request.url?.toString().orEmpty()
                 if (!request.isForMainFrame || !url.startsWith("https://", ignoreCase = true)) return
+                onProgressChanged(100)
                 val desc = error.description?.toString().orEmpty().ifBlank { "Unable to load page." }
                 renderErrorMessage = "$desc Check your connection or tap Retry."
             }
@@ -576,6 +551,7 @@ fun SafeWebViewHost(
                 view: WebView,
                 detail: RenderProcessGoneDetail
             ): Boolean {
+                onProgressChanged(100)
                 if (controller.webView === view) {
                     controller.webView = null
                 }
@@ -732,6 +708,9 @@ fun SafeWebViewHost(
 
                                     override fun onPageFinished(popupView: WebView, url: String?) {
                                         runCatching { CookieManager.getInstance().flush() }
+                                        if (!url.isNullOrBlank() && controller.isAllowed(url)) {
+                                            detectGoogleAccountInWebView(popupView, url, onGoogleAccountDetected)
+                                        }
                                     }
 
                                     override fun onRenderProcessGone(
@@ -780,6 +759,9 @@ fun SafeWebViewHost(
             if (view is WebView) {
                 controller.allowedHosts = allowedHosts
                 controller.allowAnyPublicHttps = allowAnyPublicHttps
+                if (controller.desktopMode != desktopMode) {
+                    controller.applyDesktopMode(desktopMode)
+                }
                 controller.webView = view
             }
         },
@@ -850,6 +832,42 @@ fun SafeWebViewHost(
     DisposableEffect(controller, retryToken) {
         onDispose {
             closePopup()
+        }
+    }
+}
+
+private fun detectGoogleAccountInWebView(
+    view: WebView,
+    url: String,
+    onGoogleAccountDetected: (email: String, displayName: String) -> Unit
+) {
+    val host = SavedLoginVault.extractHost(url).orEmpty()
+    if (host != "accounts.google.com" && host != "myaccount.google.com" && host != "www.google.com") {
+        return
+    }
+    runCatching {
+        view.evaluateJavascript(
+            """
+            (function(){
+              try {
+                var el = document.querySelector('[data-email], [data-identifier]');
+                var e = el ? (el.getAttribute('data-email') || el.getAttribute('data-identifier') || '').trim() : '';
+                if (!e) {
+                  var a = document.querySelector('a[aria-label*="@"], div[aria-label*="@gmail.com"]');
+                  if (a) {
+                    var m = (a.getAttribute('aria-label') || '').match(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/);
+                    if (m && m[1]) e = m[1];
+                  }
+                }
+                return e || '';
+              } catch (err) { return ''; }
+            })();
+            """.trimIndent()
+        ) { raw ->
+            val cleaned = raw?.trim()?.trim('"').orEmpty()
+            if (cleaned.contains("@") && !cleaned.equals("null", ignoreCase = true)) {
+                onGoogleAccountDetected(cleaned, "")
+            }
         }
     }
 }

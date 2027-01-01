@@ -283,8 +283,10 @@ class GeckoBrowserController : BrowserEngineController {
         }
     }
 
-    internal fun attachPort(port: WebExtension.Port) {
-        activePort = port
+    internal fun attachPort(port: WebExtension.Port, isPopup: Boolean = false) {
+        if (!isPopup) {
+            activePort = port
+        }
         port.setDelegate(object : WebExtension.PortDelegate {
             override fun onPortMessage(message: Any, port: WebExtension.Port) {
                 val json = when (message) {
@@ -303,6 +305,7 @@ class GeckoBrowserController : BrowserEngineController {
                     }
                     return
                 }
+                if (isPopup) return
                 val reqId = json.optString("reqId")
                 if (reqId.isNotBlank()) {
                     val resultObj = if (json.has("result")) json.opt("result") else null
@@ -311,10 +314,10 @@ class GeckoBrowserController : BrowserEngineController {
             }
 
             override fun onDisconnect(port: WebExtension.Port) {
-                if (activePort === port) {
+                if (!isPopup && activePort === port) {
                     activePort = null
+                    failAllPending()
                 }
-                failAllPending()
             }
         })
     }
@@ -509,6 +512,8 @@ fun GeckoViewHost(
     var activePrompt by remember(controller, retryToken) { mutableStateOf<ActiveGeckoPrompt?>(null) }
     var popupSession by remember(controller, retryToken) { mutableStateOf<GeckoSession?>(null) }
     var popupUrl by remember(controller, retryToken) { mutableStateOf("") }
+    var popupProgress by remember(controller, retryToken) { mutableIntStateOf(0) }
+    var popupLoadError by remember(controller, retryToken) { mutableStateOf<String?>(null) }
 
     if (engineError != null) {
         Column(
@@ -549,6 +554,8 @@ fun GeckoViewHost(
         val closing = popupSession
         popupSession = null
         popupUrl = ""
+        popupProgress = 0
+        popupLoadError = null
         runCatching { closing?.close() }
     }
 
@@ -623,7 +630,10 @@ fun GeckoViewHost(
                     val sharedPromptDelegate = createSessionFlowPromptDelegate(
                         controller = controller,
                         savedLoginVault = savedLoginVault,
-                        onShowPrompt = { prompt -> activePrompt = prompt }
+                        onShowPrompt = { prompt ->
+                            activePrompt?.dismissPending()
+                            activePrompt = prompt
+                        }
                     )
 
                     val session = GeckoSession(sessionSettings)
@@ -720,8 +730,28 @@ fun GeckoViewHost(
                                     hasUserGesture: Boolean
                                 ) {
                                     if (!url.isNullOrBlank() && url != "about:blank") {
+                                        popupLoadError = null
                                         popupUrl = url
                                     }
+                                }
+
+                                override fun onLoadError(
+                                    s: GeckoSession,
+                                    uri: String?,
+                                    error: WebRequestError
+                                ): GeckoResult<String>? {
+                                    popupProgress = 100
+                                    popupLoadError = formatGeckoLoadError(uri, error)
+                                    return GeckoResult.fromValue(null)
+                                }
+                            }
+                            child.progressDelegate = object : GeckoSession.ProgressDelegate {
+                                override fun onProgressChange(s: GeckoSession, progress: Int) {
+                                    popupProgress = progress
+                                }
+
+                                override fun onPageStop(s: GeckoSession, success: Boolean) {
+                                    popupProgress = 100
                                 }
                             }
                             child.contentDelegate = object : GeckoSession.ContentDelegate {
@@ -729,6 +759,8 @@ fun GeckoViewHost(
                                     if (popupSession === s) {
                                         popupSession = null
                                         popupUrl = ""
+                                        popupProgress = 0
+                                        popupLoadError = null
                                     }
                                     runCatching { s.close() }
                                 }
@@ -739,13 +771,15 @@ fun GeckoViewHost(
                                         ext,
                                         object : WebExtension.MessageDelegate {
                                             override fun onConnect(port: WebExtension.Port) {
-                                                controller.attachPort(port)
+                                                controller.attachPort(port, isPopup = true)
                                             }
                                         },
                                         GeckoRuntimeHolder.NATIVE_APP_NAME
                                     )
                                 }
                             }
+                            popupLoadError = null
+                            popupProgress = 0
                             popupUrl = uri.takeIf { it.isNotBlank() && it != "about:blank" }.orEmpty()
                             val previousPopup = popupSession
                             popupSession = child
@@ -797,6 +831,7 @@ fun GeckoViewHost(
                         }
 
                         override fun onPageStop(session: GeckoSession, success: Boolean) {
+                            onProgressChanged(100)
                             if (success && controller.currentUrl.isNotBlank()) {
                                 onPageChanged(controller.currentUrl, controller.currentTitle.ifBlank { null })
                             }
@@ -876,6 +911,9 @@ fun GeckoViewHost(
             update = {
                 controller.allowedHosts = allowedHosts
                 controller.allowAnyPublicHttps = allowAnyPublicHttps
+                if (controller.desktopMode != desktopMode) {
+                    controller.applyDesktopMode(desktopMode)
+                }
                 controller.onGoogleAccountDetected = onGoogleAccountDetected
                 GeckoRuntimeHolder.getCachedRuntime()?.let { rt ->
                     GeckoRuntimeHolder.attachAutocompleteStorage(rt, savedLoginVault)
@@ -951,22 +989,49 @@ fun GeckoViewHost(
                             Icon(Icons.Outlined.Close, contentDescription = "Close sign-in window")
                         }
                     }
-                    key(activePopup) {
-                        AndroidView(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            factory = { ctx ->
-                                GeckoView(ctx).apply {
-                                    setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
-                                    setAutofillEnabled(true)
-                                    setSession(activePopup)
-                                }
-                            },
-                            onRelease = { view ->
-                                runCatching { view.releaseSession() }
-                            }
+                    if (popupProgress in 1..99) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { popupProgress / 100f },
+                            modifier = Modifier.fillMaxWidth().height(2.dp)
                         )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        key(activePopup) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize(),
+                                factory = { ctx ->
+                                    GeckoView(ctx).apply {
+                                        setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                                        setAutofillEnabled(true)
+                                        setSession(activePopup)
+                                    }
+                                },
+                                onRelease = { view ->
+                                    runCatching { view.releaseSession() }
+                                }
+                            )
+                        }
+                        if (popupLoadError != null) {
+                            Surface(
+                                modifier = Modifier.fillMaxSize(),
+                                color = MaterialTheme.colorScheme.background
+                            ) {
+                                EmptyStateView(
+                                    icon = Icons.Outlined.CloudOff,
+                                    title = "Sign-In Page Did Not Load",
+                                    message = popupLoadError.orEmpty(),
+                                    action = {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Button(onClick = {
+                                                popupLoadError = null
+                                                runCatching { activePopup.reload() }
+                                            }) { Text("Retry") }
+                                            OutlinedButton(onClick = closePopup) { Text("Close") }
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -981,6 +1046,8 @@ fun GeckoViewHost(
 
     DisposableEffect(controller, retryToken) {
         onDispose {
+            activePrompt?.dismissPending()
+            activePrompt = null
             closePopup()
             controller.detachPort()
             controller.session = null

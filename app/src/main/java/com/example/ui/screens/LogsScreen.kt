@@ -132,7 +132,9 @@ fun LogsScreen(
                             putExtra(Intent.EXTRA_SUBJECT, "SessionFlow Sanitized Audit Summary")
                             putExtra(Intent.EXTRA_TEXT, onBuildExport())
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share sanitized summary"))
+                        runCatching {
+                            context.startActivity(Intent.createChooser(shareIntent, "Share sanitized summary"))
+                        }
                     },
                     modifier = Modifier.testTag("share_logs_button")
                 ) {

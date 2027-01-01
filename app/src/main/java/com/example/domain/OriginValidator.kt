@@ -1,7 +1,6 @@
 package com.example.domain
 
 import com.example.data.local.PlatformOriginEntity
-import java.net.URI
 import java.util.Locale
 
 data class CustomOriginValidationResult(
@@ -35,6 +34,9 @@ object OriginValidator {
         "consent.google.com",
         "apis.google.com",
         "clients6.google.com",
+        "ogs.google.com",
+        "people-pa.googleapis.com",
+        "encrypted-tbn0.gstatic.com",
         "play.google.com",
         "ssl.gstatic.com",
         "www.gstatic.com",
@@ -59,7 +61,10 @@ object OriginValidator {
         "m.tiktok.com",
         "vm.tiktok.com",
         "vt.tiktok.com",
+        "challenges.tiktok.com",
         "tiktokv.com",
+        "tiktokv.us",
+        "tiktokv.eu",
         "tiktokw.us",
         "tiktokcdn.com",
         "tiktokcdn-us.com",
@@ -95,12 +100,17 @@ object OriginValidator {
 
     fun extractHttpsHost(rawUrl: String?): String? {
         if (rawUrl.isNullOrBlank()) return null
-        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return null
-        val scheme = uri.scheme?.lowercase(Locale.US) ?: return null
-        if (scheme != "https") return null
-        val host = uri.host?.lowercase(Locale.US)?.trimEnd('.') ?: return null
-        if (host.isEmpty() || uri.rawUserInfo != null) return null
-        if (host in blockedHostLiterals || privateIpv4Regex.matches(host)) return null
+        val trimmed = rawUrl.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return null
+        // Use URL instead of URI so unencoded query characters ({}, |, ^) common in OAuth state
+        // parameters don't abort parsing, while still checking authority strictly.
+        val url = runCatching { java.net.URL(trimmed) }.getOrNull() ?: return null
+        if (!url.protocol.equals("https", ignoreCase = true)) return null
+        if (!url.userInfo.isNullOrEmpty()) return null
+        val host = url.host?.lowercase(Locale.US)?.trimEnd('.') ?: return null
+        if (host.isEmpty() || host.any { it.isWhitespace() }) return null
+        if (host in blockedHostLiterals || host == "[::1]" || privateIpv4Regex.matches(host)) return null
+        if (host.startsWith("[") && (host.contains("fe80", true) || host.contains("::1"))) return null
         return host
     }
 

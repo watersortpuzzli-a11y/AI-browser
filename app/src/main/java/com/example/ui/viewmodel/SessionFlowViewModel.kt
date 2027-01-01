@@ -137,7 +137,7 @@ class SessionFlowViewModel(
         }
     }
 
-    fun addCustomOrigin(label: String, rawUrl: String, onError: (String) -> Unit, onSuccess: () -> Unit) {
+    fun addCustomOrigin(label: String, rawUrl: String, onError: (String) -> Unit, onSuccess: (normalizedUrl: String) -> Unit) {
         val result = OriginValidator.validateCustomOriginInput(rawUrl, label)
         if (!result.isValid) {
             onError(result.error)
@@ -153,7 +153,7 @@ class SessionFlowViewModel(
         viewModelScope.launch {
             repository.upsertCustomOrigin(entity)
             selectPlatform(entity)
-            onSuccess()
+            onSuccess(entity.baseUrl)
         }
     }
 

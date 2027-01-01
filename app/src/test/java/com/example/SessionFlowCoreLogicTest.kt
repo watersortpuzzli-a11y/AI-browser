@@ -173,6 +173,14 @@ class SessionFlowCoreLogicTest {
 
         val effective = OriginValidator.effectiveAllowedHosts(allowed)
         assertTrue(OriginValidator.isUrlAllowed("https://accounts.google.com/o/oauth2/auth", effective))
+        assertTrue(
+            OriginValidator.isUrlAllowed(
+                "https://accounts.google.com/o/oauth2/v2/auth?state={\"flow\":\"tiktok\"}|v1&redirect_uri=https://www.tiktok.com/login",
+                effective
+            )
+        )
+        assertTrue(OriginValidator.isUrlAllowed("https://ogs.google.com/u/0/widget/account", effective))
+        assertTrue(OriginValidator.isUrlAllowed("https://challenges.tiktok.com/captcha/verify", effective))
         assertTrue(OriginValidator.isUrlAllowed("https://appleid.apple.com/auth/authorize", effective))
         assertTrue(OriginValidator.isUrlAllowed("https://m.facebook.com/login.php", effective))
         assertTrue(OriginValidator.isUrlAllowed("https://api.tiktokv.com/passport/web", effective))

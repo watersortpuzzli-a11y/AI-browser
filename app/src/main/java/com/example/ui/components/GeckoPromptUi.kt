@@ -45,50 +45,82 @@ import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 
 sealed class ActiveGeckoPrompt {
+    private val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    internal fun settle(
+        targetResult: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>,
+        response: GeckoSession.PromptDelegate.PromptResponse
+    ) {
+        if (settled.compareAndSet(false, true)) {
+            runCatching { targetResult.complete(response) }
+        }
+    }
+
+    abstract fun dismissPending()
+
     data class LoginSave(
         val prompt: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>,
         val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) : ActiveGeckoPrompt()
+    ) : ActiveGeckoPrompt() {
+        override fun dismissPending() = settle(result, prompt.dismiss())
+    }
 
     data class LoginSelect(
         val prompt: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>,
         val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) : ActiveGeckoPrompt()
+    ) : ActiveGeckoPrompt() {
+        override fun dismissPending() = settle(result, prompt.dismiss())
+    }
 
     data class FedCmProvider(
         val prompt: GeckoSession.PromptDelegate.IdentityCredential.ProviderSelectorPrompt,
         val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) : ActiveGeckoPrompt()
+    ) : ActiveGeckoPrompt() {
+        override fun dismissPending() = settle(result, prompt.dismiss())
+    }
 
     data class FedCmAccount(
         val prompt: GeckoSession.PromptDelegate.IdentityCredential.AccountSelectorPrompt,
         val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) : ActiveGeckoPrompt()
+    ) : ActiveGeckoPrompt() {
+        override fun dismissPending() = settle(result, prompt.dismiss())
+    }
 
     data class FedCmPrivacy(
         val prompt: GeckoSession.PromptDelegate.IdentityCredential.PrivacyPolicyPrompt,
         val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) : ActiveGeckoPrompt()
+    ) : ActiveGeckoPrompt() {
+        override fun dismissPending() = settle(result, prompt.confirm(false))
+    }
 
     data class Alert(
         val prompt: GeckoSession.PromptDelegate.AlertPrompt,
         val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) : ActiveGeckoPrompt()
+    ) : ActiveGeckoPrompt() {
+        override fun dismissPending() = settle(result, prompt.dismiss())
+    }
 
     data class ConfirmButton(
         val prompt: GeckoSession.PromptDelegate.ButtonPrompt,
         val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) : ActiveGeckoPrompt()
+    ) : ActiveGeckoPrompt() {
+        override fun dismissPending() =
+            settle(result, prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
+    }
 
     data class TextInput(
         val prompt: GeckoSession.PromptDelegate.TextPrompt,
         val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) : ActiveGeckoPrompt()
+    ) : ActiveGeckoPrompt() {
+        override fun dismissPending() = settle(result, prompt.dismiss())
+    }
 
     data class Choice(
         val prompt: GeckoSession.PromptDelegate.ChoicePrompt,
         val result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) : ActiveGeckoPrompt()
+    ) : ActiveGeckoPrompt() {
+        override fun dismissPending() = settle(result, prompt.dismiss())
+    }
 }
 
 internal fun createSessionFlowPromptDelegate(
@@ -224,7 +256,7 @@ internal fun GeckoPromptHostDialogs(
             val siteHost = SavedLoginVault.extractHost(entry?.origin).orEmpty().ifBlank { "this site" }
             AlertDialog(
                 onDismissRequest = {
-                    activePrompt.result.complete(activePrompt.prompt.dismiss())
+                    activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                     onDismissed()
                 },
                 icon = { Icon(Icons.Outlined.Key, contentDescription = null) },
@@ -245,9 +277,9 @@ internal fun GeckoPromptHostDialogs(
                 confirmButton = {
                     Button(onClick = {
                         if (option != null) {
-                            activePrompt.result.complete(activePrompt.prompt.confirm(option))
+                            activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(option))
                         } else {
-                            activePrompt.result.complete(activePrompt.prompt.dismiss())
+                            activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                         }
                         onDismissed()
                     }) { Text("Save Login") }
@@ -256,11 +288,11 @@ internal fun GeckoPromptHostDialogs(
                     Row {
                         TextButton(onClick = {
                             entry?.origin?.let { savedLoginVault?.markNeverSaveHost(it) }
-                            activePrompt.result.complete(activePrompt.prompt.dismiss())
+                            activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                             onDismissed()
                         }) { Text("Never") }
                         TextButton(onClick = {
-                            activePrompt.result.complete(activePrompt.prompt.dismiss())
+                            activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                             onDismissed()
                         }) { Text("Not now") }
                     }
@@ -271,7 +303,7 @@ internal fun GeckoPromptHostDialogs(
         is ActiveGeckoPrompt.LoginSelect -> {
             AlertDialog(
                 onDismissRequest = {
-                    activePrompt.result.complete(activePrompt.prompt.dismiss())
+                    activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                     onDismissed()
                 },
                 icon = { Icon(Icons.Outlined.Key, contentDescription = null) },
@@ -288,7 +320,7 @@ internal fun GeckoPromptHostDialogs(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        activePrompt.result.complete(activePrompt.prompt.confirm(opt))
+                                        activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(opt))
                                         onDismissed()
                                     },
                                 shape = RoundedCornerShape(12.dp),
@@ -324,7 +356,7 @@ internal fun GeckoPromptHostDialogs(
                 confirmButton = {},
                 dismissButton = {
                     TextButton(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.dismiss())
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                         onDismissed()
                     }) { Text("Cancel") }
                 }
@@ -334,7 +366,7 @@ internal fun GeckoPromptHostDialogs(
         is ActiveGeckoPrompt.FedCmProvider -> {
             AlertDialog(
                 onDismissRequest = {
-                    activePrompt.result.complete(activePrompt.prompt.dismiss())
+                    activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                     onDismissed()
                 },
                 icon = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null) },
@@ -344,7 +376,7 @@ internal fun GeckoPromptHostDialogs(
                         activePrompt.prompt.providers.forEachIndexed { idx, provider ->
                             OutlinedButton(
                                 onClick = {
-                                    activePrompt.result.complete(activePrompt.prompt.confirm(idx))
+                                    activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(idx))
                                     onDismissed()
                                 },
                                 modifier = Modifier.fillMaxWidth()
@@ -357,7 +389,7 @@ internal fun GeckoPromptHostDialogs(
                 confirmButton = {},
                 dismissButton = {
                     TextButton(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.dismiss())
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                         onDismissed()
                     }) { Text("Cancel") }
                 }
@@ -368,7 +400,7 @@ internal fun GeckoPromptHostDialogs(
             val providerName = activePrompt.prompt.provider.name.ifBlank { activePrompt.prompt.provider.domain }
             AlertDialog(
                 onDismissRequest = {
-                    activePrompt.result.complete(activePrompt.prompt.dismiss())
+                    activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                     onDismissed()
                 },
                 icon = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null) },
@@ -392,7 +424,7 @@ internal fun GeckoPromptHostDialogs(
                                         if (account.email.isNotBlank()) {
                                             savedLoginVault?.recordGoogleAccount(account.email, account.name)
                                         }
-                                        activePrompt.result.complete(activePrompt.prompt.confirm(idx))
+                                        activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(idx))
                                         onDismissed()
                                     },
                                 shape = RoundedCornerShape(12.dp),
@@ -423,7 +455,7 @@ internal fun GeckoPromptHostDialogs(
                 confirmButton = {},
                 dismissButton = {
                     TextButton(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.dismiss())
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                         onDismissed()
                     }) { Text("Cancel") }
                 }
@@ -433,7 +465,7 @@ internal fun GeckoPromptHostDialogs(
         is ActiveGeckoPrompt.FedCmPrivacy -> {
             AlertDialog(
                 onDismissRequest = {
-                    activePrompt.result.complete(activePrompt.prompt.confirm(false))
+                    activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(false))
                     onDismissed()
                 },
                 title = { Text("Continue with ${activePrompt.prompt.providerDomain}?") },
@@ -445,13 +477,13 @@ internal fun GeckoPromptHostDialogs(
                 },
                 confirmButton = {
                     Button(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.confirm(true))
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(true))
                         onDismissed()
                     }) { Text("Continue") }
                 },
                 dismissButton = {
                     TextButton(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.confirm(false))
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(false))
                         onDismissed()
                     }) { Text("Cancel") }
                 }
@@ -461,14 +493,14 @@ internal fun GeckoPromptHostDialogs(
         is ActiveGeckoPrompt.Alert -> {
             AlertDialog(
                 onDismissRequest = {
-                    activePrompt.result.complete(activePrompt.prompt.dismiss())
+                    activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                     onDismissed()
                 },
                 title = { Text(activePrompt.prompt.title.orEmpty().ifBlank { "Page Notice" }) },
                 text = { Text(activePrompt.prompt.message.orEmpty()) },
                 confirmButton = {
                     Button(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.dismiss())
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                         onDismissed()
                     }) { Text("OK") }
                 }
@@ -478,20 +510,20 @@ internal fun GeckoPromptHostDialogs(
         is ActiveGeckoPrompt.ConfirmButton -> {
             AlertDialog(
                 onDismissRequest = {
-                    activePrompt.result.complete(activePrompt.prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
+                    activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
                     onDismissed()
                 },
                 title = { Text(activePrompt.prompt.title.orEmpty().ifBlank { "Confirm" }) },
                 text = { Text(activePrompt.prompt.message.orEmpty()) },
                 confirmButton = {
                     Button(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE))
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE))
                         onDismissed()
                     }) { Text("OK") }
                 },
                 dismissButton = {
                     TextButton(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
                         onDismissed()
                     }) { Text("Cancel") }
                 }
@@ -502,7 +534,7 @@ internal fun GeckoPromptHostDialogs(
             var value by remember(activePrompt) { mutableStateOf(activePrompt.prompt.defaultValue.orEmpty()) }
             AlertDialog(
                 onDismissRequest = {
-                    activePrompt.result.complete(activePrompt.prompt.dismiss())
+                    activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                     onDismissed()
                 },
                 title = { Text(activePrompt.prompt.title.orEmpty().ifBlank { "Enter value" }) },
@@ -516,13 +548,13 @@ internal fun GeckoPromptHostDialogs(
                 },
                 confirmButton = {
                     Button(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.confirm(value))
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(value))
                         onDismissed()
                     }) { Text("OK") }
                 },
                 dismissButton = {
                     TextButton(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.dismiss())
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                         onDismissed()
                     }) { Text("Cancel") }
                 }
@@ -532,7 +564,7 @@ internal fun GeckoPromptHostDialogs(
         is ActiveGeckoPrompt.Choice -> {
             AlertDialog(
                 onDismissRequest = {
-                    activePrompt.result.complete(activePrompt.prompt.dismiss())
+                    activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                     onDismissed()
                 },
                 title = { Text(activePrompt.prompt.title.orEmpty().ifBlank { "Choose option" }) },
@@ -544,7 +576,7 @@ internal fun GeckoPromptHostDialogs(
                         activePrompt.prompt.choices.filter { !it.separator }.forEach { choice ->
                             TextButton(
                                 onClick = {
-                                    activePrompt.result.complete(activePrompt.prompt.confirm(choice))
+                                    activePrompt.settle(activePrompt.result, activePrompt.prompt.confirm(choice))
                                     onDismissed()
                                 },
                                 enabled = !choice.disabled,
@@ -562,7 +594,7 @@ internal fun GeckoPromptHostDialogs(
                 confirmButton = {},
                 dismissButton = {
                     TextButton(onClick = {
-                        activePrompt.result.complete(activePrompt.prompt.dismiss())
+                        activePrompt.settle(activePrompt.result, activePrompt.prompt.dismiss())
                         onDismissed()
                     }) { Text("Cancel") }
                 }
