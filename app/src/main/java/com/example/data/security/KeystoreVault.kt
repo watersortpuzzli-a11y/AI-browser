@@ -36,7 +36,7 @@ data class SessionSnapshotMeta(
  * Values are encrypted with fresh random 12-byte IVs and stored in MODE_PRIVATE prefs
  * excluded from cloud backup and device transfer.
  */
-class KeystoreVault(
+open class KeystoreVault(
     context: Context,
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 ) {
@@ -60,7 +60,7 @@ class KeystoreVault(
         return generator.generateKey()
     }
 
-    fun putEncrypted(key: String, plainValue: String) {
+    open fun putEncrypted(key: String, plainValue: String) {
         if (plainValue.isEmpty()) {
             prefs.edit().remove(ENCRYPTED_PREFIX + key).apply()
             return
@@ -74,7 +74,7 @@ class KeystoreVault(
         prefs.edit().putString(ENCRYPTED_PREFIX + key, encoded).apply()
     }
 
-    fun getEncrypted(key: String): String? {
+    open fun getEncrypted(key: String): String? {
         val stored = prefs.getString(ENCRYPTED_PREFIX + key, null) ?: return null
         val parts = stored.split(":", limit = 2)
         if (parts.size != 2) return null
@@ -87,7 +87,7 @@ class KeystoreVault(
         }.getOrNull()
     }
 
-    fun removeEncrypted(key: String) {
+    open fun removeEncrypted(key: String) {
         prefs.edit().remove(ENCRYPTED_PREFIX + key).apply()
     }
 

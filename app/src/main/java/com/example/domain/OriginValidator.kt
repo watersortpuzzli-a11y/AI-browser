@@ -27,14 +27,21 @@ object OriginValidator {
      * Never includes wildcards, HTTP, localhost, or private IP ranges.
      */
     val sharedAuthHosts: Set<String> = setOf(
-        // Google OAuth
+        // Google OAuth & BotGuard / Identity Services
         "accounts.google.com",
         "accounts.youtube.com",
         "oauth2.googleapis.com",
         "myaccount.google.com",
         "consent.google.com",
+        "apis.google.com",
+        "clients6.google.com",
+        "play.google.com",
         "ssl.gstatic.com",
         "www.gstatic.com",
+        "gsi.gstatic.com",
+        "fonts.googleapis.com",
+        "fonts.gstatic.com",
+        "lh3.googleusercontent.com",
         // Apple Sign-In
         "appleid.apple.com",
         "idmsa.apple.com",
@@ -122,6 +129,42 @@ object OriginValidator {
     fun isOriginHeaderTrusted(originHeader: String?, allowedHosts: Set<String>): Boolean {
         if (originHeader.isNullOrBlank() || originHeader == "null") return false
         return isUrlAllowed(originHeader, allowedHosts)
+    }
+
+    /**
+     * Allows safe browser-internal subframes/workers required by Google BotGuard,
+     * OAuth bridges, ReCaptcha, and TikTok web login (`about:blank`, `about:srcdoc`,
+     * and `blob:https://...` whose embedded origin passes [hostMatcher]).
+     */
+    fun isInternalFrameUriAllowed(
+        rawUrl: String?,
+        hostMatcher: (String) -> Boolean
+    ): Boolean {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        val lower = trimmed.lowercase(Locale.US)
+        if (lower == "about:blank" || lower == "about:srcdoc") return true
+        if (lower.startsWith("blob:https://")) {
+            val innerUrl = trimmed.substring(5)
+            return hostMatcher(innerUrl)
+        }
+        return false
+    }
+
+    /**
+     * Extracts `S.browser_fallback_url=...` from an `intent://` redirect if it points
+     * to a valid public HTTPS URL so web login flows don't stall on app-launch intents.
+     */
+    fun extractIntentFallbackHttpsUrl(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (!trimmed.startsWith("intent://", ignoreCase = true)) return null
+        val key = "S.browser_fallback_url="
+        val start = trimmed.indexOf(key)
+        if (start < 0) return null
+        val afterKey = trimmed.substring(start + key.length)
+        val encoded = afterKey.substringBefore(';')
+        val decoded = runCatching { java.net.URLDecoder.decode(encoded, "UTF-8") }.getOrNull() ?: return null
+        return decoded.takeIf { isPublicHttpsUrl(it) }
     }
 
     fun validateCustomOriginInput(rawUrl: String, label: String): CustomOriginValidationResult {

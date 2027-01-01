@@ -49,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.security.SavedLoginVault
 import com.example.ui.components.BrowserEngineType
 import com.example.ui.components.DualEngineBrowserController
 import com.example.ui.components.SessionHealthBadge
@@ -84,7 +85,8 @@ fun SessionFlowRoot(
     mainViewModel: SessionFlowViewModel,
     aiViewModel: AiStudioViewModel,
     browserAgentViewModel: BrowserAgentViewModel,
-    updateViewModel: UpdateViewModel
+    updateViewModel: UpdateViewModel,
+    savedLoginVault: SavedLoginVault? = null
 ) {
     val sessionState by mainViewModel.sessionState.collectAsStateWithLifecycle()
     val origins by mainViewModel.platformOrigins.collectAsStateWithLifecycle()
@@ -99,6 +101,8 @@ fun SessionFlowRoot(
     val drafts by aiViewModel.drafts.collectAsStateWithLifecycle()
     val agentState by browserAgentViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by updateViewModel.uiState.collectAsStateWithLifecycle()
+    val savedLogins = savedLoginVault?.logins?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val savedGoogleAccounts = savedLoginVault?.googleAccounts?.collectAsStateWithLifecycle()?.value.orEmpty()
 
     var currentTab by remember { mutableStateOf(AppDestination.SESSION) }
     var showSettings by remember { mutableStateOf(false) }
@@ -258,6 +262,18 @@ fun SessionFlowRoot(
                             },
                             onReviewWinningUpdate = {
                                 updateState.summary?.winner?.let(updateViewModel::openCandidateDialog)
+                            },
+                            savedLoginVault = savedLoginVault,
+                            savedGoogleAccounts = savedGoogleAccounts,
+                            savedLoginsCount = savedLogins.size,
+                            onGoogleAccountDetected = { email, displayName ->
+                                savedLoginVault?.recordGoogleAccount(email, displayName)
+                                if (sessionState.accountHint == "Not verified") {
+                                    mainViewModel.markSessionVerified(email)
+                                }
+                            },
+                            onRemoveGoogleAccount = { email ->
+                                savedLoginVault?.removeGoogleAccount(email)
                             }
                         )
 
@@ -345,7 +361,12 @@ fun SessionFlowRoot(
             onResetUpdateSources = updateViewModel::resetDefaultSources,
             onReviewWinningUpdate = {
                 updateState.summary?.winner?.let(updateViewModel::openCandidateDialog)
-            }
+            },
+            savedGoogleAccounts = savedGoogleAccounts,
+            savedLogins = savedLogins,
+            onDeleteSavedLogin = { guid -> savedLoginVault?.deleteLogin(guid) },
+            onRemoveGoogleAccount = { email -> savedLoginVault?.removeGoogleAccount(email) },
+            onClearAllSavedLogins = { savedLoginVault?.clearAllLogins() }
         )
     }
 

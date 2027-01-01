@@ -58,7 +58,8 @@ class MainActivity : ComponentActivity() {
                     mainViewModel = mainViewModel,
                     aiViewModel = aiViewModel,
                     browserAgentViewModel = browserAgentViewModel,
-                    updateViewModel = updateViewModel
+                    updateViewModel = updateViewModel,
+                    savedLoginVault = container.savedLoginVault
                 )
             }
         }

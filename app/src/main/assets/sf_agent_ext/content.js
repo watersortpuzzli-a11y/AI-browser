@@ -229,6 +229,42 @@
     }
   }
 
+  var lastSentGoogleEmail = "";
+
+  function detectGoogleAccount() {
+    try {
+      var host = (location.hostname || "").toLowerCase();
+      if (host !== "accounts.google.com" && host !== "myaccount.google.com" && host !== "www.google.com") {
+        return;
+      }
+      var email = "";
+      var displayName = "";
+      var emailEl = document.querySelector("[data-email], [data-identifier]");
+      if (emailEl) {
+        email = (emailEl.getAttribute("data-email") || emailEl.getAttribute("data-identifier") || "").trim();
+      }
+      if (!email) {
+        var accBtn = document.querySelector('a[aria-label*="@gmail.com"], a[aria-label*="@"], div[aria-label*="@gmail.com"]');
+        if (accBtn) {
+          var lbl = accBtn.getAttribute("aria-label") || "";
+          var m = lbl.match(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/);
+          if (m && m[1]) {
+            email = m[1].trim();
+            displayName = lbl.replace(email, "").replace(/Google Account:?/i, "").replace(/[():]/g, "").trim();
+          }
+        }
+      }
+      if (email && email !== lastSentGoogleEmail && port) {
+        lastSentGoogleEmail = email;
+        port.postMessage({
+          type: "google_account",
+          email: email,
+          displayName: displayName
+        });
+      }
+    } catch (e) {}
+  }
+
   function connect() {
     if (closedByPage) return;
     try {
@@ -245,6 +281,8 @@
         url: location.href || "",
         title: document.title || ""
       });
+      detectGoogleAccount();
+      setTimeout(detectGoogleAccount, 1800);
     } catch (e) {
       port = null;
     }

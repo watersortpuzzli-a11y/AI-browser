@@ -50,8 +50,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AiProvider
+import com.example.data.security.SavedBrowserLogin
+import com.example.data.security.SavedGoogleAccount
 import com.example.domain.UpdateSource
 import com.example.ui.components.BrowserEngineType
+import com.example.ui.components.SavedLoginsSection
 import com.example.ui.components.SectionCard
 import com.example.ui.components.UpdateSourcesSection
 import com.example.ui.theme.MonoMetricStyle
@@ -97,7 +100,12 @@ fun SettingsSheet(
     onRemoveUpdateSource: (String) -> Unit,
     onDeleteUpdateSourceToken: (UpdateSource) -> Unit,
     onResetUpdateSources: () -> Unit,
-    onReviewWinningUpdate: () -> Unit
+    onReviewWinningUpdate: () -> Unit,
+    savedGoogleAccounts: List<SavedGoogleAccount> = emptyList(),
+    savedLogins: List<SavedBrowserLogin> = emptyList(),
+    onDeleteSavedLogin: (String) -> Unit = {},
+    onRemoveGoogleAccount: (String) -> Unit = {},
+    onClearAllSavedLogins: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var editingProvider by remember { mutableStateOf(settingsState.activeProvider) }
@@ -200,6 +208,15 @@ fun SettingsSheet(
                     }
                 }
             }
+
+            // Encrypted Browser Accounts & Saved Passwords
+            SavedLoginsSection(
+                googleAccounts = savedGoogleAccounts,
+                savedLogins = savedLogins,
+                onDeleteLogin = onDeleteSavedLogin,
+                onRemoveGoogleAccount = onRemoveGoogleAccount,
+                onClearAllLogins = onClearAllSavedLogins
+            )
 
             // Provider tabs
             SectionCard {

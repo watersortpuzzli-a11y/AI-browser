@@ -16,35 +16,57 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.security.SavedLoginVault
 import com.example.domain.BrowserAgentParser
 import com.example.domain.OriginValidator
 import com.example.domain.PageSnapshot
 import com.example.domain.PendingDownloadRequest
+import com.example.domain.SessionManager
+import com.example.ui.theme.MonoBodyStyle
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Collections
+import java.util.Locale
 import java.util.WeakHashMap
 import kotlin.coroutines.resume
 
@@ -345,10 +367,21 @@ class SafeBrowserController : BrowserEngineController {
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-        fun hasDrmRenderNode(): Boolean = runCatching {
-            val driDir = File("/dev/dri")
-            driDir.exists() && driDir.listFiles()?.any { it.name.startsWith("renderD") } == true
-        }.getOrDefault(false)
+        fun shouldUseSoftwareLayer(): Boolean {
+            val isEmulator = Build.FINGERPRINT.startsWith("generic") ||
+                Build.FINGERPRINT.lowercase(Locale.US).contains("emulator") ||
+                Build.MODEL.contains("Emulator", ignoreCase = true) ||
+                Build.MODEL.contains("Android SDK built for", ignoreCase = true) ||
+                Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
+                Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
+                Build.PRODUCT.contains("sdk", ignoreCase = true)
+            if (!isEmulator) return false
+            val hasDrm = runCatching {
+                val driDir = File("/dev/dri")
+                driDir.exists() && driDir.listFiles()?.any { it.name.startsWith("renderD") } == true
+            }.getOrDefault(false)
+            return !hasDrm
+        }
 
         private val destroyedWebViews = Collections.synchronizedSet(
             Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
@@ -394,6 +427,7 @@ fun SafeWebViewHost(
     onBlockedNavigation: (url: String) -> Unit,
     onDownloadRequested: (PendingDownloadRequest) -> Unit,
     onSwitchToGeckoView: (() -> Unit)? = null,
+    onGoogleAccountDetected: (email: String, displayName: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     controller.allowedHosts = allowedHosts
@@ -401,7 +435,16 @@ fun SafeWebViewHost(
     controller.desktopMode = desktopMode
     var renderErrorMessage by remember { mutableStateOf<String?>(null) }
     var retryToken by remember { mutableIntStateOf(0) }
-    val useSoftwareLayer = remember { !SafeBrowserController.hasDrmRenderNode() }
+    var popupWebView by remember(controller, retryToken) { mutableStateOf<WebView?>(null) }
+    var popupUrl by remember(controller, retryToken) { mutableStateOf("") }
+    val useSoftwareLayer = remember { SafeBrowserController.shouldUseSoftwareLayer() }
+
+    val closePopup: () -> Unit = {
+        val closing = popupWebView
+        popupWebView = null
+        popupUrl = ""
+        SafeBrowserController.safeDestroyAsync(closing, skipBlankLoad = true)
+    }
 
     if (renderErrorMessage != null) {
         Column(
@@ -417,7 +460,7 @@ fun SafeWebViewHost(
                 message = renderErrorMessage.orEmpty(),
                 action = {
                     Spacer(modifier = Modifier.height(4.dp))
-                    androidx.compose.foundation.layout.Row(
+                    Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
@@ -447,14 +490,23 @@ fun SafeWebViewHost(
                 request: WebResourceRequest
             ): Boolean {
                 val targetUrl = request.url?.toString().orEmpty()
-                return if (controller.isAllowed(targetUrl)) {
-                    false
-                } else {
-                    if (request.isForMainFrame) {
-                        onBlockedNavigation(targetUrl)
-                    }
-                    true
+                if (OriginValidator.isInternalFrameUriAllowed(targetUrl) { controller.isAllowed(it) } ||
+                    (!request.isForMainFrame && targetUrl.startsWith("data:", ignoreCase = true))
+                ) {
+                    return false
                 }
+                if (controller.isAllowed(targetUrl)) {
+                    return false
+                }
+                val fallback = OriginValidator.extractIntentFallbackHttpsUrl(targetUrl)
+                if (fallback != null && controller.isAllowed(fallback)) {
+                    view.post { runCatching { view.loadUrl(fallback) } }
+                    return true
+                }
+                if (request.isForMainFrame) {
+                    onBlockedNavigation(targetUrl)
+                }
+                return true
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -464,8 +516,37 @@ fun SafeWebViewHost(
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                runCatching { CookieManager.getInstance().flush() }
                 if (!url.isNullOrBlank() && controller.isAllowed(url)) {
                     onPageChanged(url, view.title)
+                    val host = SavedLoginVault.extractHost(url).orEmpty()
+                    if (host == "accounts.google.com" || host == "myaccount.google.com" || host == "www.google.com") {
+                        runCatching {
+                            view.evaluateJavascript(
+                                """
+                                (function(){
+                                  try {
+                                    var el = document.querySelector('[data-email], [data-identifier]');
+                                    var e = el ? (el.getAttribute('data-email') || el.getAttribute('data-identifier') || '').trim() : '';
+                                    if (!e) {
+                                      var a = document.querySelector('a[aria-label*="@"], div[aria-label*="@gmail.com"]');
+                                      if (a) {
+                                        var m = (a.getAttribute('aria-label') || '').match(/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/);
+                                        if (m && m[1]) e = m[1];
+                                      }
+                                    }
+                                    return e || '';
+                                  } catch (err) { return ''; }
+                                })();
+                                """.trimIndent()
+                            ) { raw ->
+                                val cleaned = raw?.trim()?.trim('"').orEmpty()
+                                if (cleaned.contains("@") && !cleaned.equals("null", ignoreCase = true)) {
+                                    onGoogleAccountDetected(cleaned, "")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -518,6 +599,7 @@ fun SafeWebViewHost(
                         setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
                         runCatching {
                             setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
                         }
@@ -525,7 +607,7 @@ fun SafeWebViewHost(
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
-                        databaseEnabled = false
+                        databaseEnabled = true
                         allowFileAccess = false
                         allowContentAccess = false
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -571,9 +653,15 @@ fun SafeWebViewHost(
                             isUserGesture: Boolean,
                             resultMsg: android.os.Message
                         ): Boolean {
-                            // Fast path: reuse current WebView without spawning a second renderer when URL is known
                             val hitUrl = runCatching { view.hitTestResult?.extra }.getOrNull()
-                            if (!hitUrl.isNullOrBlank() && hitUrl.startsWith("https://", ignoreCase = true)) {
+                            val hitLower = hitUrl?.lowercase(Locale.US).orEmpty()
+                            // Fast path only for plain non-OAuth links when exact target URL is known
+                            if (!hitUrl.isNullOrBlank() &&
+                                hitUrl.startsWith("https://", ignoreCase = true) &&
+                                !SessionManager.isTrustedAuthUrl(hitLower) &&
+                                !hitLower.contains("oauth") &&
+                                !hitLower.contains("signin")
+                            ) {
                                 if (controller.isAllowed(hitUrl)) {
                                     view.post { runCatching { view.loadUrl(hitUrl) } }
                                 } else {
@@ -583,59 +671,97 @@ fun SafeWebViewHost(
                             }
 
                             val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-                            val popupWebView = WebView(ctx).apply {
+                            val popup = WebView(ctx).apply {
                                 if (useSoftwareLayer) {
                                     setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                                 }
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.allowFileAccess = false
-                                settings.allowContentAccess = false
-                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                var forwarded = false
-                                fun forwardAndClose(popup: WebView, popupUrl: String) {
-                                    if (forwarded) return
-                                    forwarded = true
-                                    if (popupUrl.isNotBlank()) {
-                                        if (controller.isAllowed(popupUrl)) {
-                                            view.post { runCatching { view.loadUrl(popupUrl) } }
-                                        } else {
-                                            onBlockedNavigation(popupUrl)
-                                        }
-                                    }
-                                    SafeBrowserController.safeDestroyAsync(popup, skipBlankLoad = true)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+                                }
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    databaseEnabled = true
+                                    allowFileAccess = false
+                                    allowContentAccess = false
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    setSupportMultipleWindows(true)
+                                    javaScriptCanOpenWindowsAutomatically = true
+                                    val cleanUa = userAgentString
+                                        .orEmpty()
+                                        .replace("; wv", "")
+                                        .replace("Version/4.0 ", "")
+                                    userAgentString = cleanUa
+                                }
+                                runCatching {
+                                    CookieManager.getInstance().setAcceptCookie(true)
+                                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 }
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(
-                                        popup: WebView,
+                                        popupView: WebView,
                                         request: WebResourceRequest
                                     ): Boolean {
-                                        forwardAndClose(popup, request.url?.toString().orEmpty())
+                                        val nextUrl = request.url?.toString().orEmpty()
+                                        if (OriginValidator.isInternalFrameUriAllowed(nextUrl) { controller.isAllowed(it) } ||
+                                            (!request.isForMainFrame && nextUrl.startsWith("data:", ignoreCase = true)) ||
+                                            controller.isAllowed(nextUrl)
+                                        ) {
+                                            return false
+                                        }
+                                        val fallback = OriginValidator.extractIntentFallbackHttpsUrl(nextUrl)
+                                        if (fallback != null && controller.isAllowed(fallback)) {
+                                            popupView.post { runCatching { popupView.loadUrl(fallback) } }
+                                            return true
+                                        }
+                                        if (request.isForMainFrame) {
+                                            onBlockedNavigation(nextUrl)
+                                        }
                                         return true
                                     }
 
                                     override fun onPageStarted(
-                                        popup: WebView,
+                                        popupView: WebView,
                                         url: String?,
                                         favicon: Bitmap?
                                     ) {
                                         if (!url.isNullOrBlank() && url != "about:blank") {
-                                            forwardAndClose(popup, url)
+                                            popupUrl = url
                                         }
                                     }
 
+                                    override fun onPageFinished(popupView: WebView, url: String?) {
+                                        runCatching { CookieManager.getInstance().flush() }
+                                    }
+
                                     override fun onRenderProcessGone(
-                                        popup: WebView,
+                                        popupView: WebView,
                                         detail: RenderProcessGoneDetail
                                     ): Boolean {
-                                        SafeBrowserController.safeDestroyAsync(popup, skipBlankLoad = true)
+                                        if (popupWebView === popupView) {
+                                            popupWebView = null
+                                            popupUrl = ""
+                                        }
+                                        SafeBrowserController.safeDestroyAsync(popupView, skipBlankLoad = true)
                                         return true
                                     }
                                 }
-                                // Safety timeout so orphaned popups cannot leak renderer memory
-                                postDelayed({ SafeBrowserController.safeDestroyAsync(this, skipBlankLoad = true) }, 4000L)
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onCloseWindow(window: WebView?) {
+                                        if (popupWebView === window) {
+                                            popupWebView = null
+                                            popupUrl = ""
+                                        }
+                                        SafeBrowserController.safeDestroyAsync(window, skipBlankLoad = true)
+                                    }
+                                }
                             }
-                            transport.webView = popupWebView
+                            val previous = popupWebView
+                            popupWebView = popup
+                            if (previous != null && previous !== popup) {
+                                SafeBrowserController.safeDestroyAsync(previous, skipBlankLoad = true)
+                            }
+                            transport.webView = popup
                             resultMsg.sendToTarget()
                             return true
                         }
@@ -666,4 +792,64 @@ fun SafeWebViewHost(
             }
         }
     )
+
+    // Visible OAuth / Google Sign-In popup dialog preserving window.opener & cookies
+    popupWebView?.let { activePopup ->
+        Dialog(
+            onDismissRequest = closePopup,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = "HTTPS sign-in window",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = SavedLoginVault.extractHost(popupUrl) ?: "Secure Sign-In",
+                            style = MonoBodyStyle,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = closePopup) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Close sign-in window")
+                        }
+                    }
+                    key(activePopup) {
+                        AndroidView(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            factory = { activePopup }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    DisposableEffect(controller, retryToken) {
+        onDispose {
+            closePopup()
+        }
+    }
 }

@@ -86,6 +86,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.PlatformOriginEntity
 import com.example.data.model.SessionHealthState
+import com.example.data.security.SavedGoogleAccount
+import com.example.data.security.SavedLoginVault
 import com.example.domain.OriginValidator
 import com.example.domain.SessionUiState
 import com.example.domain.UpdateCandidate
@@ -131,6 +133,11 @@ fun SessionHubScreen(
     winningUpdate: UpdateCandidate? = null,
     onCheckUpdatesQuick: () -> Unit = {},
     onReviewWinningUpdate: () -> Unit = {},
+    savedLoginVault: SavedLoginVault? = null,
+    savedGoogleAccounts: List<SavedGoogleAccount> = emptyList(),
+    savedLoginsCount: Int = 0,
+    onGoogleAccountDetected: (email: String, displayName: String) -> Unit = { _, _ -> },
+    onRemoveGoogleAccount: (email: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -821,6 +828,8 @@ fun SessionHubScreen(
                             browserController.activeEngine = BrowserEngineType.SYSTEM_WEBVIEW
                             agentViewModel.setBrowserEngine(BrowserEngineType.SYSTEM_WEBVIEW)
                         },
+                        savedLoginVault = savedLoginVault,
+                        onGoogleAccountDetected = onGoogleAccountDetected,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -839,6 +848,7 @@ fun SessionHubScreen(
                             browserController.activeEngine = BrowserEngineType.GECKOVIEW
                             agentViewModel.setBrowserEngine(BrowserEngineType.GECKOVIEW)
                         },
+                        onGoogleAccountDetected = onGoogleAccountDetected,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -974,22 +984,69 @@ fun SessionHubScreen(
             onDismissRequest = { showVerifyDialog = false },
             title = { Text("Account & Browser Sign-In") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
-                        "Engine: ${agentState.browserEngine.displayName} · Sign in directly inside the full browser just like Chrome or Firefox.",
+                        "Engine: ${agentState.browserEngine.displayName} · Sign in once inside the browser to stay logged in and autofill across sites.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    if (savedGoogleAccounts.isNotEmpty()) {
+                        Text(
+                            "Signed-In Google Accounts (${savedGoogleAccounts.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        savedGoogleAccounts.forEach { acc ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onMarkVerified(acc.email)
+                                        showVerifyDialog = false
+                                        openUrlInActiveTab("https://myaccount.google.com/", "Google Account")
+                                    },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        if (acc.displayName.isNotBlank()) {
+                                            Text(acc.displayName, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Text(acc.email, style = MonoMetricStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    IconButton(onClick = { onRemoveGoogleAccount(acc.email) }) {
+                                        Icon(Icons.Outlined.DeleteSweep, contentDescription = "Remove saved account", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = {
                             showVerifyDialog = false
-                            openUrlInActiveTab("https://accounts.google.com/", "Google Sign-In")
+                            val googleUrl = if (savedGoogleAccounts.isNotEmpty()) {
+                                "https://accounts.google.com/AddSession"
+                            } else {
+                                "https://accounts.google.com/"
+                            }
+                            openUrlInActiveTab(googleUrl, "Google Sign-In")
                         },
                         modifier = Modifier.fillMaxWidth().testTag("account_google_signin_button")
                     ) {
                         Icon(Icons.Outlined.VerifiedUser, null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sign in with Google")
+                        Text(if (savedGoogleAccounts.isNotEmpty()) "Add Google Account" else "Sign in with Google")
                     }
                     OutlinedButton(
                         onClick = {
@@ -1000,12 +1057,16 @@ fun SessionHubScreen(
                     ) {
                         Text("Sign in to ${activeOrigin?.displayName ?: "TikTok"}")
                     }
+                    TextButton(
+                        onClick = {
+                            showVerifyDialog = false
+                            onOpenSettings()
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("account_manage_passwords_button")
+                    ) {
+                        Text("Manage Saved Passwords ($savedLoginsCount)")
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        "Optional: save a display label after signing in (no passwords are stored here).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     OutlinedTextField(
                         value = handleText,
                         onValueChange = { handleText = it },

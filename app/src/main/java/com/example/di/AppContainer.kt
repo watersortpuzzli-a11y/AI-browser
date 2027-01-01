@@ -7,6 +7,7 @@ import com.example.data.local.SessionFlowDatabase
 import com.example.data.local.UpdateSourceStore
 import com.example.data.repository.SessionFlowRepository
 import com.example.data.security.KeystoreVault
+import com.example.data.security.SavedLoginVault
 import com.example.domain.AiGateway
 import com.example.domain.ApkInstaller
 import com.example.domain.SessionManager
@@ -24,6 +25,7 @@ class AppContainer(context: Context) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val vault = KeystoreVault(appContext)
+    val savedLoginVault = SavedLoginVault(vault)
     val browserStorage = BrowserStorage(appContext)
     val database = SessionFlowDatabase.getInstance(appContext)
     val updateSourceStore = UpdateSourceStore(appContext, database.updateRepositoryDao())
