@@ -247,7 +247,18 @@ fun SessionFlowRoot(
                             onBlockedNavigation = mainViewModel::onBlockedExternalNavigation,
                             onOpenAiTab = { currentTab = AppDestination.AI },
                             onOpenQueueTab = { currentTab = AppDestination.QUEUE },
-                            onOpenSettings = { showSettings = true }
+                            onOpenSettings = { showSettings = true },
+                            installedVersionName = updateState.installedVersionName,
+                            installedVersionCode = updateState.installedVersionCode,
+                            isCheckingUpdates = updateState.isChecking,
+                            winningUpdate = updateState.summary?.winner,
+                            onCheckUpdatesQuick = {
+                                showSettings = true
+                                updateViewModel.checkForUpdates()
+                            },
+                            onReviewWinningUpdate = {
+                                updateState.summary?.winner?.let(updateViewModel::openCandidateDialog)
+                            }
                         )
 
                         AppDestination.RULES -> RulesScreen(

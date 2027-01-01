@@ -137,9 +137,9 @@ fun SettingsSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("BYOK AI & Security Settings", style = MaterialTheme.typography.titleLarge)
+                    Text("Settings & App Updates", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Keys encrypted with Android Keystore AES-256-GCM",
+                        "Trusted updates · Keys encrypted with Keystore AES-256-GCM",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -148,6 +148,19 @@ fun SettingsSheet(
                     Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close_settings))
                 }
             }
+
+            // Multi-source GitHub Releases updater (allowlist only) — pinned near top for easy access
+            UpdateSourcesSection(
+                state = updateState,
+                onCheckUpdates = onCheckUpdates,
+                onQuickAddRepo = onQuickAddUpdateRepo,
+                onSaveSource = onSaveUpdateSource,
+                onToggleEnabled = onToggleUpdateSourceEnabled,
+                onRemoveSource = onRemoveUpdateSource,
+                onDeleteToken = onDeleteUpdateSourceToken,
+                onResetDefaults = onResetUpdateSources,
+                onReviewWinner = onReviewWinningUpdate
+            )
 
             // Theme Mode selector
             SectionCard {
@@ -355,19 +368,6 @@ fun SettingsSheet(
                     }
                 }
             }
-
-            // Multi-source GitHub Releases updater (allowlist only)
-            UpdateSourcesSection(
-                state = updateState,
-                onCheckUpdates = onCheckUpdates,
-                onQuickAddRepo = onQuickAddUpdateRepo,
-                onSaveSource = onSaveUpdateSource,
-                onToggleEnabled = onToggleUpdateSourceEnabled,
-                onRemoveSource = onRemoveUpdateSource,
-                onDeleteToken = onDeleteUpdateSourceToken,
-                onResetDefaults = onResetUpdateSources,
-                onReviewWinner = onReviewWinningUpdate
-            )
         }
     }
 

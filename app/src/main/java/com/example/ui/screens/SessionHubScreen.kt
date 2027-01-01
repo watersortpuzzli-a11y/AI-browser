@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -87,6 +88,7 @@ import com.example.data.local.PlatformOriginEntity
 import com.example.data.model.SessionHealthState
 import com.example.domain.OriginValidator
 import com.example.domain.SessionUiState
+import com.example.domain.UpdateCandidate
 import com.example.ui.components.BrowserAgentPanel
 import com.example.ui.components.BrowserEngineType
 import com.example.ui.components.CautionBanner
@@ -123,6 +125,12 @@ fun SessionHubScreen(
     onOpenAiTab: () -> Unit,
     onOpenQueueTab: () -> Unit,
     onOpenSettings: () -> Unit,
+    installedVersionName: String = "1.0",
+    installedVersionCode: Int = 1,
+    isCheckingUpdates: Boolean = false,
+    winningUpdate: UpdateCandidate? = null,
+    onCheckUpdatesQuick: () -> Unit = {},
+    onReviewWinningUpdate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -311,7 +319,15 @@ fun SessionHubScreen(
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Settings (BYOK AI)") },
+                                    text = { Text("Check for Updates") },
+                                    leadingIcon = { Icon(Icons.Outlined.SystemUpdate, null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onCheckUpdatesQuick()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Settings & Updates") },
                                     leadingIcon = { Icon(Icons.Outlined.Settings, null) },
                                     onClick = {
                                         showOverflowMenu = false
@@ -340,7 +356,66 @@ fun SessionHubScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
 
-                    Spacer(modifier = Modifier.height(28.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Live Version & Quick Update Check Pill
+                    val pillAccent = if (winningUpdate != null) sem.healthy else MaterialTheme.colorScheme.primary
+                    Surface(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable {
+                                if (winningUpdate != null) onReviewWinningUpdate()
+                                else onCheckUpdatesQuick()
+                            }
+                            .testTag("home_version_update_pill"),
+                        shape = RoundedCornerShape(24.dp),
+                        color = if (winningUpdate != null) sem.healthy.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, pillAccent.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SystemUpdate,
+                                contentDescription = "Check for updates",
+                                tint = pillAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = when {
+                                    winningUpdate != null -> "Update ready: v${winningUpdate.versionName} (#${winningUpdate.versionCode})"
+                                    isCheckingUpdates -> "Checking updates…"
+                                    else -> "v$installedVersionName · #$installedVersionCode · Check Updates"
+                                },
+                                style = MonoMetricStyle.copy(fontSize = 12.sp),
+                                color = if (winningUpdate != null) sem.healthy else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (winningUpdate != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        CautionBanner(
+                            title = "Update from ${winningUpdate.source.fullName}",
+                            body = "v${winningUpdate.versionName} (code ${winningUpdate.versionCode}) is ready to verify & install.",
+                            action = {
+                                Button(
+                                    onClick = onReviewWinningUpdate,
+                                    modifier = Modifier.testTag("home_review_update_button")
+                                ) {
+                                    Text("Review & Install")
+                                }
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
 
                     // Pill Omnibox
                     Surface(
