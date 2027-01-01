@@ -250,6 +250,22 @@ class UpdateEngine(
                 )
             }
 
+            val patchAsset = pickMatchingPatchAsset(assets, installedVersionCode, versionCode)
+            val patchName = patchAsset?.let { (it["name"] as? String).orEmpty() }.orEmpty()
+            val patchDlUrl = patchAsset?.let { (it["browser_download_url"] as? String).orEmpty() }
+                ?.takeIf { isAllowedDownloadUrl(it) }.orEmpty()
+            val patchApiUrl = patchAsset?.let { (it["url"] as? String).orEmpty() }
+                ?.takeIf { isAllowedDownloadUrl(it) }.orEmpty()
+            val patchSize = patchAsset?.let { (it["size"] as? Number)?.toLong() ?: 0L } ?: 0L
+            val patchRawDigest = patchAsset?.let { (it["digest"] as? String).orEmpty() }.orEmpty()
+            val patchSha256 = patchRawDigest.removePrefix("sha256:").trim()
+                .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' } }
+                ?.lowercase(Locale.US)
+                .orEmpty()
+            val patchBaseCode = if (patchName.isNotBlank() && (patchDlUrl.isNotBlank() || patchApiUrl.isNotBlank())) {
+                installedVersionCode
+            } else null
+
             val versionName = tagName.removePrefix("v").removePrefix("V").ifBlank { releaseName.ifBlank { "1.0.$versionCode" } }
             val candidate = UpdateCandidate(
                 source = source,
@@ -265,7 +281,13 @@ class UpdateEngine(
                 apkAssetApiUrl = assetApiUrl,
                 apkSizeBytes = sizeBytes,
                 expectedSha256 = expectedSha256,
-                usedAuthToken = usedAuthToken
+                usedAuthToken = usedAuthToken,
+                patchAssetName = if (patchBaseCode != null) patchName else "",
+                patchDownloadUrl = patchDlUrl,
+                patchAssetApiUrl = patchApiUrl,
+                patchSizeBytes = if (patchBaseCode != null) patchSize else 0L,
+                patchBaseVersionCode = patchBaseCode,
+                patchExpectedSha256 = patchSha256
             )
 
             return if (versionCode > installedVersionCode) {
@@ -273,7 +295,11 @@ class UpdateEngine(
                     source = source,
                     status = SourceCheckStatus.UPDATE_AVAILABLE,
                     candidate = candidate,
-                    message = "Update found: $tagName (code $versionCode)"
+                    message = if (candidate.hasMatchingPatch) {
+                        "Delta patch ready: $tagName (${"%.1f".format(candidate.patchSizeBytes / (1024f * 1024f))} MB)"
+                    } else {
+                        "Update found: $tagName (code $versionCode)"
+                    }
                 )
             } else {
                 SourceCheckResult(
@@ -283,6 +309,20 @@ class UpdateEngine(
                     message = "Up to date ($tagName, code $versionCode)"
                 )
             }
+        }
+
+        private val PATCH_NAME_REGEX = Regex("""from-(\d+)-to-(\d+)\.sfp$""", RegexOption.IGNORE_CASE)
+
+        private fun pickMatchingPatchAsset(
+            assets: List<Map<String, Any?>>,
+            installedVersionCode: Int,
+            targetVersionCode: Int
+        ): Map<String, Any?>? = assets.firstOrNull { asset ->
+            val name = (asset["name"] as? String).orEmpty()
+            val match = PATCH_NAME_REGEX.find(name) ?: return@firstOrNull false
+            val base = match.groupValues[1].toIntOrNull()
+            val target = match.groupValues[2].toIntOrNull()
+            base == installedVersionCode && target == targetVersionCode
         }
 
         private fun pickBestApkAsset(assets: List<Map<String, Any?>>): Map<String, Any?>? {

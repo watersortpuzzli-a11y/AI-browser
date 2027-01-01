@@ -437,7 +437,16 @@ fun UpdateConfirmationDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (candidate.apkSizeBytes > 0L) {
+                if (candidate.hasMatchingPatch) {
+                    val patchMb = candidate.patchSizeBytes / (1024f * 1024f)
+                    val fullMb = candidate.apkSizeBytes / (1024f * 1024f)
+                    Text(
+                        text = "Delta Patch: ${"%.1f".format(patchMb)} MB" +
+                            if (candidate.apkSizeBytes > 0L) " (instead of ${"%.1f".format(fullMb)} MB full APK)" else "",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = sem.healthy
+                    )
+                } else if (candidate.apkSizeBytes > 0L) {
                     val mb = candidate.apkSizeBytes / (1024f * 1024f)
                     Text(
                         "Asset: ${candidate.apkAssetName} (${"%.1f".format(mb)} MB)",
@@ -463,13 +472,21 @@ fun UpdateConfirmationDialog(
                         progress = { state.downloadProgress / 100f },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Downloading & verifying… ${state.downloadProgress}%", style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        if (candidate.hasMatchingPatch) "Downloading delta patch & rebuilding APK… ${state.downloadProgress}%"
+                        else "Downloading & verifying… ${state.downloadProgress}%",
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
                 if (verified != null && verified.isSafeToInstall) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Outlined.CheckCircle, null, tint = sem.healthy, modifier = Modifier.size(18.dp))
                         Text(
-                            "Verified: ${verified.packageName} & signing key match",
+                            if (verified.usedDeltaPatch) {
+                                "Delta patch applied (${"%.1f".format(verified.downloadedBytes / (1024f * 1024f))} MB downloaded) · Key verified"
+                            } else {
+                                "Verified: ${verified.packageName} & signing key match"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = sem.healthy
                         )

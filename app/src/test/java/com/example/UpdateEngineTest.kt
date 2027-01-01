@@ -247,4 +247,105 @@ class UpdateEngineTest {
             db.close()
         }
     }
+
+    @Test
+    fun parseReleaseJson_detectsMatchingDeltaPatchAssetOnly() {
+        val patchSha = "b".repeat(64)
+        val json = """
+            {
+              "draft": false,
+              "prerelease": false,
+              "tag_name": "v1.0.7",
+              "body": "versionCode: 7\nversionName: 1.0.7\napplicationId: com.aistudio.sessionflow.qrmxpk",
+              "assets": [
+                {
+                  "name": "SessionFlow-arm64-v8a-v1.0.7.apk",
+                  "browser_download_url": "https://github.com/octocat/sessionflow/releases/download/v1.0.7/app.apk",
+                  "url": "https://api.github.com/repos/octocat/sessionflow/releases/assets/1",
+                  "size": 190000000
+                },
+                {
+                  "name": "SessionFlow-patch-from-6-to-7.sfp",
+                  "browser_download_url": "https://github.com/octocat/sessionflow/releases/download/v1.0.7/patch.sfp",
+                  "url": "https://api.github.com/repos/octocat/sessionflow/releases/assets/2",
+                  "size": 4200000,
+                  "digest": "sha256:$patchSha"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val matching = UpdateEngine.parseReleaseJson(source(), json, installedVersionCode = 6).candidate!!
+        assertTrue(matching.hasMatchingPatch)
+        assertEquals("SessionFlow-patch-from-6-to-7.sfp", matching.patchAssetName)
+        assertEquals(6, matching.patchBaseVersionCode)
+        assertEquals(patchSha, matching.patchExpectedSha256)
+
+        val skippedVersion = UpdateEngine.parseReleaseJson(source(), json, installedVersionCode = 5).candidate!!
+        assertFalse(skippedVersion.hasMatchingPatch)
+        assertEquals("", skippedVersion.patchAssetName)
+    }
+
+    @Test
+    fun deltaPatchApplier_reconstructsExactBytesAndRejectsTamperedBase() {
+        val tempDir = java.nio.file.Files.createTempDirectory("sfp_test").toFile()
+        try {
+            val baseFile = java.io.File(tempDir, "base.apk")
+            val targetFile = java.io.File(tempDir, "target.apk")
+            val patchFile = java.io.File(tempDir, "update.sfp")
+            val outFile = java.io.File(tempDir, "rebuilt.apk")
+
+            val sharedPrefix = "UNMODIFIED_NATIVE_LIBRARY_BLOCK_".repeat(2000).toByteArray()
+            val oldTail = "OLD_DEX_CODE_V6".toByteArray()
+            val newTail = "NEW_DEX_CODE_V7_UPDATED".toByteArray()
+
+            baseFile.writeBytes(sharedPrefix + oldTail)
+            targetFile.writeBytes(sharedPrefix + newTail)
+
+            val baseSha = com.example.domain.DeltaPatchApplier.sha256File(baseFile)
+            val targetSha = com.example.domain.DeltaPatchApplier.sha256File(targetFile)
+            val compressedTail = java.io.ByteArrayOutputStream().also { baos ->
+                java.util.zip.GZIPOutputStream(baos).use { it.write(newTail) }
+            }.toByteArray()
+
+            java.io.DataOutputStream(java.io.FileOutputStream(patchFile)).use { dos ->
+                dos.write("SFP1".toByteArray())
+                dos.writeInt(6)
+                dos.writeInt(7)
+                dos.write(baseSha)
+                dos.write(targetSha)
+                dos.writeLong(targetFile.length())
+                dos.writeInt(2) // COPY + LITERAL_GZIP
+                dos.writeByte(1)
+                dos.writeLong(0L)
+                dos.writeLong(sharedPrefix.size.toLong())
+                dos.writeByte(2)
+                dos.writeInt(compressedTail.size)
+                dos.write(compressedTail)
+            }
+
+            val ok = com.example.domain.DeltaPatchApplier.apply(
+                baseApk = baseFile,
+                patchFile = patchFile,
+                outputApk = outFile,
+                expectedBaseVersionCode = 6,
+                expectedTargetVersionCode = 7
+            )
+            assertTrue(ok is com.example.domain.DeltaPatchResult.Success)
+            assertTrue(targetFile.readBytes().contentEquals(outFile.readBytes()))
+
+            // Tampered base must fail cleanly and delete output
+            baseFile.writeBytes(sharedPrefix + "WRONG_BASE".toByteArray())
+            val fail = com.example.domain.DeltaPatchApplier.apply(
+                baseApk = baseFile,
+                patchFile = patchFile,
+                outputApk = outFile,
+                expectedBaseVersionCode = 6,
+                expectedTargetVersionCode = 7
+            )
+            assertTrue(fail is com.example.domain.DeltaPatchResult.Failure)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

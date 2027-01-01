@@ -22,7 +22,7 @@ jobs:
       VERSION_CODE: ${{ github.run_number }}
       VERSION_NAME: 1.0.${{ github.run_number }}
       TAG_NAME: v1.0.${{ github.run_number }}
-      APK_ASSET_NAME: SessionFlow-debug-v1.0.${{ github.run_number }}.apk
+      APK_ASSET_NAME: SessionFlow-arm64-v8a-v1.0.${{ github.run_number }}.apk
 
     steps:
       - name: Checkout repository
@@ -123,17 +123,20 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
-      - name: Run unit tests & build APK
+      - name: Run unit tests & build slim arm64-v8a APK
         shell: bash
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --stacktrace \
             -PappVersionCode="$VERSION_CODE" \
             -PappVersionName="$VERSION_NAME" \
+            -PabiFilter=arm64-v8a \
             :app:testDebugUnitTest :app:assembleDebug
 
-      - name: Prepare release artifact
+      - name: Prepare release artifacts (slim APK + delta patch)
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
@@ -143,10 +146,51 @@ jobs:
             exit 1
           fi
           mkdir -p release-artifacts
-          cp "$SRC_APK" "release-artifacts/${APK_ASSET_NAME}"
-          ls -lh release-artifacts/
+          NEW_APK="release-artifacts/${APK_ASSET_NAME}"
+          cp "$SRC_APK" "$NEW_APK"
 
-      - name: Publish GitHub Release (for Obtainium)
+          # Attempt to build compact SFP1 delta patch against the previous published release APK
+          if command -v gh >/dev/null 2>&1 && [ -f scripts/make_apk_patch.py ]; then
+            PREV_TAG="$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // empty' 2>/dev/null || true)"
+            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TAG_NAME" ]; then
+              PREV_CODE="$(printf '%s' "$PREV_TAG" | sed -nE 's/^v?1\.0\.([0-9]+)$/\1/p')"
+              if [ -n "$PREV_CODE" ] && [ "$PREV_CODE" -lt "$VERSION_CODE" ]; then
+                mkdir -p prev-apk
+                if gh release download "$PREV_TAG" --pattern "*arm64*.apk" --dir prev-apk --clobber 2>/dev/null || \
+                   gh release download "$PREV_TAG" --pattern "*.apk" --dir prev-apk --clobber 2>/dev/null; then
+                  PREV_APK="$(find prev-apk -maxdepth 1 -name '*.apk' | head -n 1 || true)"
+                  if [ -n "$PREV_APK" ] && [ -f "$PREV_APK" ]; then
+                    PATCH_NAME="SessionFlow-patch-from-${PREV_CODE}-to-${VERSION_CODE}.sfp"
+                    PATCH_PATH="release-artifacts/${PATCH_NAME}"
+                    if python3 scripts/make_apk_patch.py \
+                      --base "$PREV_APK" \
+                      --base-code "$PREV_CODE" \
+                      --target "$NEW_APK" \
+                      --target-code "$VERSION_CODE" \
+                      --out "$PATCH_PATH"; then
+                      NEW_SIZE="$(wc -c < "$NEW_APK")"
+                      PATCH_SIZE="$(wc -c < "$PATCH_PATH")"
+                      if [ "$PATCH_SIZE" -ge $(( NEW_SIZE / 2 )) ]; then
+                        echo "::notice::Patch (${PATCH_SIZE} bytes) is >=50% of full APK (${NEW_SIZE} bytes); omitting patch asset."
+                        rm -f "$PATCH_PATH"
+                      else
+                        echo "DELTA_PATCH_NAME=${PATCH_NAME}" >> "$GITHUB_ENV"
+                        echo "PREV_VERSION_CODE=${PREV_CODE}" >> "$GITHUB_ENV"
+                      fi
+                    else
+                      echo "::warning::Delta patch generation failed; publishing slim APK only."
+                      rm -f "$PATCH_PATH"
+                    fi
+                  fi
+                fi
+              fi
+            fi
+          fi
+
+          ls -lh release-artifacts/
+          test -f "$NEW_APK"
+
+      - name: Publish GitHub Release (for Obtainium & SessionFlow Updater)
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.TAG_NAME }}
@@ -155,11 +199,14 @@ jobs:
             versionCode: ${{ env.VERSION_CODE }}
             versionName: ${{ env.VERSION_NAME }}
             applicationId: com.aistudio.sessionflow.qrmxpk
+            abi: arm64-v8a
           draft: false
           prerelease: false
           generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: release-artifacts/${{ env.APK_ASSET_NAME }}
+          fail_on_unmatched_files: false
+          files: |
+            release-artifacts/*.apk
+            release-artifacts/*.sfp
 
       - name: Print SDK & environment diagnostics on failure
         if: failure()

@@ -104,8 +104,20 @@ data class UpdateCandidate(
     val apkAssetApiUrl: String,
     val apkSizeBytes: Long,
     val expectedSha256: String = "",
-    val usedAuthToken: Boolean = false
-)
+    val usedAuthToken: Boolean = false,
+    val patchAssetName: String = "",
+    val patchDownloadUrl: String = "",
+    val patchAssetApiUrl: String = "",
+    val patchSizeBytes: Long = 0L,
+    val patchBaseVersionCode: Int? = null,
+    val patchExpectedSha256: String = ""
+) {
+    val hasMatchingPatch: Boolean
+        get() = patchAssetName.isNotBlank() &&
+            patchSizeBytes > 0L &&
+            (patchDownloadUrl.isNotBlank() || patchAssetApiUrl.isNotBlank()) &&
+            (apkSizeBytes <= 0L || patchSizeBytes < apkSizeBytes)
+}
 
 data class SourceCheckResult(
     val source: UpdateSource,
@@ -131,7 +143,9 @@ data class VerifiedApkInfo(
     val expectedSha256Hex: String,
     val signerMatchesInstalled: Boolean,
     val isUpgrade: Boolean,
-    val error: String = ""
+    val error: String = "",
+    val usedDeltaPatch: Boolean = false,
+    val downloadedBytes: Long = 0L
 ) {
     val isSafeToInstall: Boolean
         get() = error.isEmpty() && signerMatchesInstalled && isUpgrade

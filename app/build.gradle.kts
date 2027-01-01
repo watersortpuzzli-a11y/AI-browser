@@ -23,6 +23,13 @@ android {
     versionCode = ciVersionCode ?: 1
     versionName = ciVersionName ?: "1.0"
 
+    val abiFilterProp = (project.findProperty("abiFilter") as? String)?.trim().orEmpty()
+    if (abiFilterProp.isNotEmpty()) {
+      ndk {
+        abiFilters += abiFilterProp.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+      }
+    }
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
